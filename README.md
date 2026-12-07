@@ -459,7 +459,9 @@ delete a harness that still has named endpoints, so the node first deletes the
 endpoint it manages (the **Endpoint Name** one, waiting for any build to finish)
 and re-creates it afterwards. If the harness has other named endpoints, for example
 one created in the console, Force Recreate stops and names them rather than delete
-them. Managed memory is disassociated, not deleted.
+them. Managed memory is disassociated, not deleted. With a named endpoint, Force
+Recreate runs two deletions and three builds, so expect it to take 15 to 20
+minutes (about 18 minutes in our testing); without one, about 5.
 
 > **Migrating from v0.1?** v0.2 is additive — existing workflows keep working.
 > The one behavior change to know: memory now defaults to **Managed** for new
