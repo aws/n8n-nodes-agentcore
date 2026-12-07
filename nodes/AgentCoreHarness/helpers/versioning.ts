@@ -208,6 +208,7 @@ export async function deleteHarnessForRecreate(
 	timeoutMs: number = DELETE_TIMEOUT_MS,
 	pollMs: number = DELETE_POLL_MS,
 	alreadyDeleting = false,
+	managedMemoryId?: string,
 ): Promise<void> {
 	if (alreadyDeleting) {
 		// A previous run already started the delete; only wait for it to finish.
@@ -255,6 +256,16 @@ export async function deleteHarnessForRecreate(
 		timeoutMs,
 		pollMs,
 	);
+	// A deleted managed memory store must be gone too, or the new harness's
+	// memory (which reuses its name) collides with it.
+	if (deleteManagedMemory && managedMemoryId) {
+		await waitUntilGone(
+			() => controlClient.getMemory(managedMemoryId),
+			`Managed memory ${managedMemoryId}`,
+			timeoutMs,
+			pollMs,
+		);
+	}
 }
 
 async function waitWhileBuilding(

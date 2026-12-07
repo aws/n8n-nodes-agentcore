@@ -342,29 +342,53 @@ async function runAgent(
 	let record = staticData.harnesses![agentName];
 
 	if (forceRecreate) {
-		// Tear down our local cache and try to delete the remote harness so
-		// CreateHarness won't collide on the unique-name constraint.
-		// deleteManagedMemory=false disassociates managed memory instead of
-		// cascade-deleting it (TODO(v0.2-question-2)) — avoids silent data loss.
-		delete staticData.harnesses![agentName];
-		record = undefined as any;
-
 		const existing = await resolveExistingHarness(controlClient, agentName);
 		if (existing) {
+			// Managed memory is named after the harness, so a kept managed memory
+			// store blocks a new harness that wants managed memory again (CreateHarness
+			// fails with "Memory with name ... already exists"), and AgentCore ignores
+			// a managed memory ARN on create, so it cannot be re-attached as managed.
+			// Never delete it implicitly: stop before deleting anything unless the
+			// user chose Delete Managed Memory, or uses BYO / disabled memory (no
+			// collision, and the store is kept).
+			const deleteManagedMemory = (provisioning.deleteManagedMemory as boolean) === true;
+			let managedMemoryArn: string | undefined;
+			if (existing.status !== 'DELETING') {
+				const detail = await controlClient.getHarness(existing.harnessId);
+				managedMemoryArn = detail?.harness?.memory?.managedMemoryConfiguration?.arn;
+			}
+			if (managedMemoryArn && memoryMode === 'managed' && !deleteManagedMemory) {
+				throw new NodeOperationError(
+					ctx.getNode(),
+					`Force Recreate stopped before deleting anything: harness ${existing.harnessId} has managed memory, and a new harness cannot reuse its name while that memory exists.`,
+					{
+						itemIndex,
+						description:
+							`Choose one: turn on Provisioning Options > Delete Managed Memory to delete it with the harness (its stored conversations and long-term memory are lost), ` +
+							`or keep it by setting Memory Mode to Bring Your Own ARN with Memory ARN ${managedMemoryArn} and running Force Recreate again.`,
+					},
+				);
+			}
+
 			// Deletes the node-managed endpoint first (AgentCore will not delete a
 			// harness with named endpoints), refuses if other endpoints exist, and
-			// waits until the harness is gone before CreateHarness reuses the name.
+			// waits until the harness (and, if deleted, its managed memory) is gone
+			// before CreateHarness reuses the name.
 			const managedEndpoint = ((provisioning.endpointName as string) || '').trim() || undefined;
 			await deleteHarnessForRecreate(
 				controlClient,
 				existing.harnessId,
 				managedEndpoint,
-				false,
+				deleteManagedMemory && !!managedMemoryArn,
 				undefined,
 				undefined,
 				existing.status === 'DELETING',
+				deleteManagedMemory ? memoryIdFromArn(managedMemoryArn) : undefined,
 			);
 		}
+		// Tear down the local cache only once the remote harness is gone.
+		delete staticData.harnesses![agentName];
+		record = undefined as any;
 	}
 
 	// AWS is the source of truth. If static data is missing or stale, look up
@@ -1000,6 +1024,12 @@ function summarizeHarness(h: any): IDataObject {
 }
 
 /** Extracts the harnessId (the `<name>-<10char>` suffix) from a harness ARN. */
+function memoryIdFromArn(arn: string | undefined): string | undefined {
+	if (!arn) return undefined;
+	const idx = arn.lastIndexOf('memory/');
+	return idx === -1 ? undefined : arn.slice(idx + 'memory/'.length);
+}
+
 function harnessIdFromArn(arn: string): string {
 	const idx = arn.lastIndexOf('harness/');
 	return idx === -1 ? '' : arn.slice(idx + 'harness/'.length);

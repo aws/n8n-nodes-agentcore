@@ -515,6 +515,14 @@ export const harnessFields: INodeProperties[] = [
 					'Optional custom container image (ECR URI). Must be built for linux/arm64. The harness overrides ENTRYPOINT/CMD; your filesystem, dependencies, and env vars are available to the agent.',
 			},
 			{
+				displayName: 'Delete Managed Memory',
+				name: 'deleteManagedMemory',
+				type: 'boolean',
+				default: false,
+				description:
+					'Whether Force Recreate also deletes the harness managed memory, including its stored conversations and long-term memory. Needed to recreate a harness that uses managed memory, because the new memory reuses the same name. Has no effect without Force Recreate.',
+			},
+			{
 				displayName: 'Endpoint Description',
 				name: 'endpointDescription',
 				type: 'string',
@@ -601,7 +609,7 @@ export const harnessFields: INodeProperties[] = [
 				type: 'boolean',
 				default: false,
 				description:
-					'Whether to delete and recreate the harness instead of updating it. Use only when an update fails or the harness is stuck. Managed memory is disassociated (not deleted) on recreate. Hidden when a Harness ARN is provided.',
+					'Whether to delete and recreate the harness instead of updating it. Use only when an update fails or the harness is stuck. With managed memory (the default) also turn on Delete Managed Memory, or keep the memory by switching Memory Mode to Bring Your Own ARN; otherwise Force Recreate stops before deleting anything. Hidden when a Harness ARN is provided.',
 			},
 			{
 				displayName: 'Lifecycle Hooks',

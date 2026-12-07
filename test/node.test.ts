@@ -30,6 +30,7 @@ class FakeAgentCore {
 	requests: SentRequest[] = [];
 	harness?: IDataObject;
 	endpoints: Record<string, IDataObject> = {};
+	memoryAlive = true;
 	/** Extra stream events to emit before messageStop, e.g. hookEvent frames. */
 	extraEvents: Array<{ type: string; payload: unknown }> = [];
 
@@ -81,8 +82,22 @@ class FakeAgentCore {
 			};
 			return json({ harness: this.harness });
 		}
-		if (method === 'GET' && path === `/harnesses/${HARNESS_ID}`)
-			return json({ harness: this.harness });
+		const notFound = () => ({
+			statusCode: 404,
+			headers: { 'x-amzn-errortype': 'ResourceNotFoundException:' },
+			body: JSON.stringify({ message: 'not found' }),
+		});
+		if (method === 'GET' && path === `/harnesses/${HARNESS_ID}`) {
+			return this.harness ? json({ harness: this.harness }) : notFound();
+		}
+		if (method === 'DELETE' && path === `/harnesses/${HARNESS_ID}`) {
+			if (url.searchParams.get('deleteManagedMemory') === 'true') this.memoryAlive = false;
+			this.harness = undefined;
+			return json({});
+		}
+		if (method === 'GET' && path.startsWith('/memories/')) {
+			return this.memoryAlive ? json({ memory: { status: 'ACTIVE' } }) : notFound();
+		}
 		if (method === 'PATCH' && path === `/harnesses/${HARNESS_ID}`) {
 			this.harness = { ...this.harness, ...body };
 			return json({ harness: this.harness });
@@ -592,5 +607,73 @@ describe('named endpoint wiring', () => {
 		fake.reset();
 		await execute(fake, staticData, endpointRun());
 		expect(fake.mutations()).toEqual([]);
+	});
+});
+
+describe('Force Recreate with managed memory', () => {
+	const MEMORY_ARN = 'arn:aws:bedrock-agentcore:us-west-2:111122223333:memory/agent-abc1234567-MEM';
+	const existingWithManagedMemory = (fake: FakeAgentCore) => {
+		fake.harness = {
+			harnessId: HARNESS_ID,
+			arn: ARN,
+			status: 'READY',
+			memory: { managedMemoryConfiguration: { arn: MEMORY_ARN } },
+		};
+	};
+	const recreate = (extra: IDataObject = {}) => ({
+		provisioningOptions: { forceRecreate: true, ...extra },
+	});
+
+	it('stops before deleting anything when the memory would block the rebuild', async () => {
+		const fake = new FakeAgentCore();
+		existingWithManagedMemory(fake);
+		await expect(execute(fake, {}, recreate())).rejects.toThrow(/stopped before deleting anything/);
+		expect(fake.mutations()).toEqual([]);
+		expect(fake.harness).toBeDefined();
+	});
+
+	it('names both ways out, including the memory ARN to keep', async () => {
+		const fake = new FakeAgentCore();
+		existingWithManagedMemory(fake);
+		const error = await execute(fake, {}, recreate()).catch((e) => e);
+		expect(String(error.description)).toContain('Delete Managed Memory');
+		expect(String(error.description)).toContain(MEMORY_ARN);
+	});
+
+	it('deletes the managed memory with the harness when Delete Managed Memory is on, and waits for both', async () => {
+		const fake = new FakeAgentCore();
+		existingWithManagedMemory(fake);
+		await execute(fake, {}, recreate({ deleteManagedMemory: true }));
+		const del = fake.requests.find(
+			(r) => r.method === 'DELETE' && r.path === `/harnesses/${HARNESS_ID}`,
+		);
+		expect(del?.query.get('deleteManagedMemory')).toBe('true');
+		const memCheck = fake.requests.findIndex((r) => r.path.startsWith('/memories/'));
+		const create = fake.requests.findIndex((r) => r.method === 'POST' && r.path === '/harnesses');
+		expect(memCheck).toBeGreaterThan(-1);
+		expect(memCheck).toBeLessThan(create);
+	});
+
+	it('keeps the memory and proceeds when the workflow uses BYO memory', async () => {
+		const fake = new FakeAgentCore();
+		existingWithManagedMemory(fake);
+		await execute(fake, {}, recreate({ memoryMode: 'byoArn', memoryArn: MEMORY_ARN }));
+		const del = fake.requests.find(
+			(r) => r.method === 'DELETE' && r.path === `/harnesses/${HARNESS_ID}`,
+		);
+		expect(del?.query.get('deleteManagedMemory')).toBe('false');
+		expect(fake.memoryAlive).toBe(true);
+		const create = fake.mutations().find((r) => r.method === 'POST' && r.path === '/harnesses');
+		expect(create?.body?.memory).toMatchObject({
+			agentCoreMemoryConfiguration: { arn: MEMORY_ARN },
+		});
+	});
+
+	it('proceeds without a memory check when the harness has no managed memory', async () => {
+		const fake = new FakeAgentCore();
+		fake.harness = { harnessId: HARNESS_ID, arn: ARN, status: 'READY', memory: { disabled: {} } };
+		await execute(fake, {}, recreate());
+		expect(fake.requests.some((r) => r.path.startsWith('/memories/'))).toBe(false);
+		expect(fake.mutations().some((r) => r.method === 'POST' && r.path === '/harnesses')).toBe(true);
 	});
 });

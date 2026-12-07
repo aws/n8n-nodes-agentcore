@@ -144,6 +144,13 @@ export class ControlClient {
 		});
 	}
 
+	async getMemory(memoryId: string): Promise<any> {
+		return controlRequest(this.config, {
+			method: 'GET',
+			path: `/memories/${memoryId}/details`,
+		});
+	}
+
 	async deleteHarnessEndpoint(harnessId: string, endpointName: string): Promise<any> {
 		return controlRequest(this.config, {
 			method: 'DELETE',

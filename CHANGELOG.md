@@ -25,6 +25,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the harness has named endpoints the node does not manage, Force Recreate stops and
   names them instead of deleting someone else's endpoint. Verified against the live
   service, including Force Recreate while the endpoint was rebuilding.
+- **Force Recreate failed with managed memory, the default.** The node kept the
+  managed memory store when it deleted the harness (so stored conversations are not
+  lost), but managed memory is named after the harness, so the rebuilt harness hit
+  "Memory with name ... already exists" and ended in `CREATE_FAILED`. AgentCore
+  ignores a managed memory ARN on create, so the store cannot be re-attached as
+  managed. Force Recreate now stops before deleting anything in that case and names
+  both ways out: turn on the new **Delete Managed Memory** option (the memory and
+  its contents are deleted with the harness, and the node waits until both are gone
+  before rebuilding), or keep the memory by switching Memory Mode to Bring Your Own
+  ARN with the memory ARN shown. With BYO or disabled memory there is no collision
+  and the memory is kept.
 - **AWS GovCloud (US-West)** is now in the Region list, and harness and execution
   role ARNs in the `aws-us-gov` partition are accepted. Harness is available there
   per the AgentCore Regions page; not tested against a GovCloud account.
