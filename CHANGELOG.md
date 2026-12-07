@@ -32,6 +32,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   option without changing it no longer removes all built-in tools. **MCP IAM Service**
   defaults to `lambda`. **Max Tokens** help now describes it as a budget for the whole
   invocation rather than "output tokens".
+- **Memory Strategies and Event Expiry could not be found with default memory.** Both
+  were shown only after Memory Mode was also added and set to Managed, although
+  Managed is the default, so a user relying on the default never saw them in Add
+  Option. They are now always available and apply to managed memory.
+  `test/ux.test.ts` now fails if any collection option is gated on a sibling option.
 
 ### Changed
 

@@ -545,8 +545,10 @@ export const harnessFields: INodeProperties[] = [
 				type: 'number',
 				default: 30,
 				typeOptions: { minValue: 3, maxValue: 365 },
-				displayOptions: { show: { memoryMode: ['managed'] } },
-				description: 'How long managed-memory events are retained (3–365 days)',
+				// Not gated on Memory Mode: in a collection that would hide it from Add
+				// Option until Memory Mode is added too, though Managed is the default.
+				description:
+					'How long managed-memory events are retained (3–365 days). Applies to managed memory, the default; ignored with BYO or disabled memory.',
 			},
 			{
 				displayName: 'Filesystem Mounts',
@@ -735,14 +737,14 @@ export const harnessFields: INodeProperties[] = [
 				name: 'memoryStrategies',
 				type: 'multiOptions',
 				default: ['SEMANTIC', 'SUMMARIZATION'],
-				displayOptions: { show: { memoryMode: ['managed'] } },
 				options: [
 					{ name: 'Semantic', value: 'SEMANTIC' },
 					{ name: 'Summarization', value: 'SUMMARIZATION' },
 					{ name: 'User Preference', value: 'USER_PREFERENCE' },
 					{ name: 'Episodic', value: 'EPISODIC' },
 				],
-				description: 'Long-term memory strategies for managed memory (1–4)',
+				description:
+					'Long-term memory strategies (1–4). Applies to managed memory, the default; ignored with BYO or disabled memory.',
 			},
 			{
 				displayName: 'Tags (JSON)',
