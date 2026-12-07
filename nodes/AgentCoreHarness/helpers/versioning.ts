@@ -176,6 +176,20 @@ function isNotFound(error: unknown): boolean {
 }
 
 /**
+ * Runs a call and returns its error (or undefined) instead of throwing, so the
+ * caller decides outside a catch clause whether the error is fatal. Errors are
+ * re-thrown unchanged: they already carry the AWS error type and message.
+ */
+async function errorOf(call: () => Promise<unknown>): Promise<unknown> {
+	try {
+		await call();
+		return undefined;
+	} catch (error) {
+		return error;
+	}
+}
+
+/**
  * Removes a harness so Force Recreate can create it again under the same name.
  *
  * AgentCore refuses to delete a harness that still has named endpoints. The
@@ -221,11 +235,8 @@ export async function deleteHarnessForRecreate(
 		// AgentCore rejects deleting an endpoint while it is CREATING or UPDATING,
 		// so let a build finish first (a failed build can be deleted directly).
 		await waitWhileBuilding(controlClient, harnessId, name, timeoutMs, pollMs);
-		try {
-			await controlClient.deleteHarnessEndpoint(harnessId, name);
-		} catch (error) {
-			if (!isNotFound(error)) throw error;
-		}
+		const deleteError = await errorOf(() => controlClient.deleteHarnessEndpoint(harnessId, name));
+		if (deleteError !== undefined && !isNotFound(deleteError)) throw deleteError;
 		await waitUntilGone(
 			() => controlClient.getHarnessEndpoint(harnessId, name),
 			`Harness endpoint "${name}"`,
@@ -234,11 +245,10 @@ export async function deleteHarnessForRecreate(
 		);
 	}
 
-	try {
-		await controlClient.deleteHarness(harnessId, deleteManagedMemory);
-	} catch (error) {
-		if (!isNotFound(error)) throw error;
-	}
+	const deleteError = await errorOf(() =>
+		controlClient.deleteHarness(harnessId, deleteManagedMemory),
+	);
+	if (deleteError !== undefined && !isNotFound(deleteError)) throw deleteError;
 	await waitUntilGone(
 		() => controlClient.getHarness(harnessId),
 		`Harness ${harnessId}`,
@@ -257,12 +267,13 @@ async function waitWhileBuilding(
 	const startedAt = Date.now();
 	for (;;) {
 		let status: string | undefined;
-		try {
+		const lookupError = await errorOf(async () => {
 			const resp = await controlClient.getHarnessEndpoint(harnessId, endpointName);
 			status = (resp.endpoint ?? {}).status as string | undefined;
-		} catch (error) {
-			if (isNotFound(error)) return;
-			throw error;
+		});
+		if (lookupError !== undefined) {
+			if (isNotFound(lookupError)) return;
+			throw lookupError;
 		}
 		if (status !== 'CREATING' && status !== 'UPDATING') return;
 		if (Date.now() - startedAt >= timeoutMs) {
@@ -282,11 +293,10 @@ async function waitUntilGone(
 ): Promise<void> {
 	const startedAt = Date.now();
 	for (;;) {
-		try {
-			await get();
-		} catch (error) {
-			if (isNotFound(error)) return;
-			throw error;
+		const lookupError = await errorOf(get);
+		if (lookupError !== undefined) {
+			if (isNotFound(lookupError)) return;
+			throw lookupError;
 		}
 		if (Date.now() - startedAt >= timeoutMs) {
 			throw new ApplicationError(
