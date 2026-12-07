@@ -65,10 +65,13 @@ export class AgentCoreApi implements ICredentialType {
 			// Regions where AgentCore *harness* is available, per
 			// https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/agentcore-regions.html
 			// Harness ships in fewer Regions than most other AgentCore capabilities:
-			// Milan, Spain, Malaysia, Thailand and GovCloud (US-West) run Runtime,
-			// Gateway and Identity but not harness, so they are deliberately absent.
-			// Check the harness row specifically before adding a Region here.
+			// Milan, Spain, Malaysia and Thailand run Runtime, Gateway and Identity
+			// but not harness, so they are deliberately absent. GovCloud (US-West)
+			// gained harness in August 2026; its ARNs use the aws-us-gov partition,
+			// which the node's ARN checks accept. Check the harness row specifically
+			// before adding a Region here.
 			options: [
+				{ name: 'AWS GovCloud (US-West) - us-gov-west-1', value: 'us-gov-west-1' },
 				{ name: 'Asia Pacific (Mumbai) - ap-south-1', value: 'ap-south-1' },
 				{ name: 'Asia Pacific (Seoul) - ap-northeast-2', value: 'ap-northeast-2' },
 				{ name: 'Asia Pacific (Singapore) - ap-southeast-1', value: 'ap-southeast-1' },

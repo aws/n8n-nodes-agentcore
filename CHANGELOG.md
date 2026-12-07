@@ -7,6 +7,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed (0.5.0)
+
+- **Named endpoints were rebuilt on every run and could be invoked before they were
+  ready.** Each endpoint create or update runs its own snapshot build (about 4
+  minutes), and the node called UpdateHarnessEndpoint on every execution even when
+  nothing had changed, then invoked without waiting. The node now leaves an endpoint
+  that already matches alone, waits for READY after a create or update (and for an
+  endpoint a previous run left building), and reports `CREATE_FAILED` /
+  `UPDATE_FAILED` with the service reason. New endpoints get the node's Tags, since
+  endpoints do not inherit harness tags.
+- **Force Recreate failed when the harness had a named endpoint.** AgentCore will not
+  delete a harness that still has named endpoints, and the node ignored the delete
+  error, then hit a name conflict on create. Force Recreate now deletes the endpoint
+  the node manages (waiting for any build to finish, since a building endpoint cannot
+  be deleted), deletes the harness, waits until it is gone, and creates it again. If
+  the harness has named endpoints the node does not manage, Force Recreate stops and
+  names them instead of deleting someone else's endpoint. Verified against the live
+  service, including Force Recreate while the endpoint was rebuilding.
+- **AWS GovCloud (US-West)** is now in the Region list, and harness and execution
+  role ARNs in the `aws-us-gov` partition are accepted. Harness is available there
+  per the AgentCore Regions page; not tested against a GovCloud account.
+- **Allowed Built-in Tools now starts with every built-in ticked**, so adding the
+  option without changing it no longer removes all built-in tools. **MCP IAM Service**
+  defaults to `lambda`. **Max Tokens** help now describes it as a budget for the whole
+  invocation rather than "output tokens".
+
 ### Changed
 
 - **New node placements use AgentCore's managed defaults** (node `typeVersion` 3).

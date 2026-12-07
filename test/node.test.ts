@@ -29,6 +29,7 @@ interface SentRequest {
 class FakeAgentCore {
 	requests: SentRequest[] = [];
 	harness?: IDataObject;
+	endpoints: Record<string, IDataObject> = {};
 	/** Extra stream events to emit before messageStop, e.g. hookEvent frames. */
 	extraEvents: Array<{ type: string; payload: unknown }> = [];
 
@@ -87,6 +88,30 @@ class FakeAgentCore {
 			return json({ harness: this.harness });
 		}
 		if (path.startsWith('/tags/')) return { statusCode: 204, headers: {}, body: '' };
+		const ep = path.match(/^\/harnesses\/[^/]+\/endpoints(?:\/([^/]+))?$/);
+		if (ep) {
+			const name = ep[1];
+			if (method === 'GET' && name) {
+				const found = this.endpoints[name];
+				if (!found) {
+					return {
+						statusCode: 404,
+						headers: { 'x-amzn-errortype': 'ResourceNotFoundException:' },
+						body: JSON.stringify({ message: 'not found' }),
+					};
+				}
+				return json({ endpoint: { ...found, status: 'READY' } });
+			}
+			if (method === 'GET') return json({ endpoints: Object.values(this.endpoints) });
+			if (method === 'POST') {
+				this.endpoints[body!.endpointName as string] = { ...body };
+				return json({ endpoint: { ...body, status: 'CREATING' } });
+			}
+			if (method === 'PATCH' && name) {
+				this.endpoints[name] = { ...this.endpoints[name], ...body };
+				return json({ endpoint: { ...this.endpoints[name], status: 'UPDATING' } });
+			}
+		}
 		throw new Error(`unexpected request ${method} ${path}`);
 	};
 
@@ -411,5 +436,79 @@ describe('lifecycle hook events in the output', () => {
 	it('omits hookEvents when no hook fired', async () => {
 		const out = await execute(new FakeAgentCore(), {}, {});
 		expect(out).not.toHaveProperty('hookEvents');
+	});
+});
+
+describe('GovCloud and defaults', () => {
+	it('accepts a GovCloud (aws-us-gov) harness ARN for Invoke Existing', async () => {
+		const govArn =
+			'arn:aws-us-gov:bedrock-agentcore:us-gov-west-1:111122223333:harness/agent-abc1234567';
+		const fake = new FakeAgentCore();
+		fake.harness = { harnessId: HARNESS_ID, arn: govArn, status: 'READY' };
+		const out = await execute(
+			fake,
+			{},
+			{ harnessArn: govArn, modelId: '', systemPrompt: '', addTools: false },
+		);
+		expect(out.harnessArn).toBe(govArn);
+		expect(fake.invokes()).toHaveLength(1);
+	});
+
+	it('still rejects a malformed harness ARN', async () => {
+		await expect(
+			execute(
+				new FakeAgentCore(),
+				{},
+				{ harnessArn: 'arn:aws:lambda:us-west-2:111122223333:function:x' },
+			),
+		).rejects.toThrow(/Invalid harness ARN/);
+	});
+
+	it('the pre-ticked built-in list plus configured tools is what gets sent', async () => {
+		// The UI pre-ticks every current built-in when the option is added.
+		const allBuiltIns = [
+			'edit',
+			'read',
+			'retrieve_context',
+			'shell',
+			'subagent',
+			'todo_write',
+			'web_fetch',
+			'write',
+		];
+		const fake = new FakeAgentCore();
+		await execute(fake, {}, { additionalOptions: { allowedBuiltInTools: allBuiltIns } });
+		expect(fake.invokes()[0].body?.allowedTools).toEqual([...allBuiltIns, '@code_interpreter']);
+	});
+});
+
+describe('named endpoint wiring', () => {
+	const endpointRun = (extra: IDataObject = {}) => ({
+		provisioningOptions: { memoryMode: 'disabled', endpointName: 'prod', ...extra },
+	});
+
+	it('creates the endpoint with the node tags, waits for READY, then invokes', async () => {
+		const fake = new FakeAgentCore();
+		const out = await execute(fake, {}, endpointRun({ tags: '{"team":"a"}' }));
+		const create = fake
+			.mutations()
+			.find((r) => r.method === 'POST' && r.path.endsWith('/endpoints'));
+		expect(create?.body).toMatchObject({ endpointName: 'prod', tags: { team: 'a' } });
+		expect((out.endpoint as IDataObject).status).toBe('READY');
+		// The endpoint is READY before the invocation that may use it.
+		const lastEndpointGet = fake.requests
+			.map((r) => r.path)
+			.lastIndexOf(`/harnesses/${HARNESS_ID}/endpoints/prod`);
+		const invokeIndex = fake.requests.findIndex((r) => r.path === '/harnesses/invoke');
+		expect(lastEndpointGet).toBeLessThan(invokeIndex);
+	});
+
+	it('does not update an unchanged endpoint on the next run', async () => {
+		const fake = new FakeAgentCore();
+		const staticData = {};
+		await execute(fake, staticData, endpointRun());
+		fake.reset();
+		await execute(fake, staticData, endpointRun());
+		expect(fake.mutations()).toEqual([]);
 	});
 });

@@ -75,7 +75,8 @@ export const toolsField: INodeProperties = {
 					displayName: 'MCP IAM Service',
 					name: 'mcpIamService',
 					type: 'string',
-					default: '',
+					// lambda (Lambda function URL) is the common case for SigV4 MCP servers.
+					default: 'lambda',
 					placeholder: 'lambda',
 					displayOptions: { show: { type: ['remote_mcp'], mcpOutboundAuth: ['awsIam'] } },
 					description:
