@@ -129,7 +129,7 @@ A single operation. The **Harness ARN** field is the mode discriminator: blank �
 |Authentication      |options   |no            |always    |AWS SigV4 (default) or OAuth Bearer Token. OAuth reads the Bearer token from the credential and invokes via n8n's HTTP request helper.|
 |Additional Options  |collection|no            |always    |Actor ID, Additional Tool Selectors, Allowed Built-in Tools, Endpoint (Qualifier), Max Iterations, Max Tokens (budget for the whole invocation), Timeout, Runtime User ID. Allowed tools are sent on every invocation in both modes and never written to the harness; configured tools are added as `@<name>`. Invoke mode: overrides.|
 |Tool Results        |collection|no            |always    |Inline-function round-trip: Tool Use ID, name, input, result content, status — replays assistant+user turn.    |
-|Provisioning Options|collection|no            |ARN blank |Memory Mode/Strategies/Expiry, Memory ARN (BYO), Container URI, Filesystem Mounts, Lifecycle Hooks, List Versions, Endpoint Name/Target Version/Description, Tags (JSON), Truncation, Force Recreate — lifecycle-only, hidden in invoke mode.|
+|Provisioning Options|collection|no            |ARN blank |Memory Mode/Strategies/Expiry, Memory ARN (BYO), Container URI, Delete Managed Memory, Filesystem Mounts, Lifecycle Hooks, List Versions, Endpoint Name/Target Version/Description, Tags (JSON), Truncation, Force Recreate — lifecycle-only, hidden in invoke mode.|
 
 **Mode resolution:** at execution the node reads Harness ARN. If non-empty (after trim) it validates the ARN and calls `InvokeHarness` directly, applying any filled config field as a per-invocation override. If empty it runs the auto-provision lifecycle below.
 
@@ -145,7 +145,7 @@ A single operation. The **Harness ARN** field is the mode discriminator: blank �
 8. `GetHarness` to summarize what was provisioned (memory ARN, model, version, truncation) for the output
 9. `InvokeHarness` (SigV4 path) or Bearer path, both via `this.helpers.httpRequest`, streaming, accumulate response, with `allowedTools` when a restriction is set
 
-**Force Recreate:** delete the node-managed endpoint (after any build finishes), refuse if other named endpoints exist, delete the harness, poll until it is gone, then create it again. Managed memory is disassociated, not deleted.
+**Force Recreate:** if the harness has managed memory and the workflow still uses managed memory, stop before deleting anything unless **Delete Managed Memory** is on (managed memory is named after the harness and cannot be re-attached as managed, so a kept store blocks the rebuild). Then delete the node-managed endpoint (after any build finishes), refuse if other named endpoints exist, delete the harness (and its managed memory when opted in), poll until both are gone, and create it again. With BYO or disabled memory the store is kept.
 
 **Lifecycle hooks:** sent on Create/UpdateHarness only (not an InvokeHarness override). The configured list replaces the stored hooks; clearing the field sends `hooks: []` only when the node set hooks earlier, so hooks configured outside n8n are kept.
 
@@ -339,7 +339,7 @@ AWS setup runbook are maintained by the team outside the published package.
 10. Versions + named endpoint pin; invoke by qualifier
 11. OAuth Bearer invoke success; SigV4 against an OAuth-only harness fails (401)
 12. Populated Harness ARN — invokes without auto-provision; filled fields are per-invocation overrides
-13. Force Recreate — deletes and recreates (managed memory disassociated, not deleted); with the node-managed endpoint present it is deleted and re-created; with a foreign endpoint present Force Recreate refuses
+13. Force Recreate — with managed memory and Delete Managed Memory off it refuses and deletes nothing; with it on, harness and memory are deleted and rebuilt; with BYO memory the store is kept; with the node-managed endpoint present it is deleted and re-created; with a foreign endpoint present Force Recreate refuses
 14. Allowed Built-in Tools — with only Read Files allowed the configured Code Interpreter is still used and shell is not; changing the selection returns in seconds (no UpdateHarness)
 15. Lifecycle hooks — a Lambda deny on before_invocation and after_tool_call ends with `hook_stopped`; on before_tool_call the call is skipped and the agent continues; SNS / EventBridge targets receive events; `hookEvents` appear in the output
 16. Truncation and Tags — visible on GetHarness / ListTagsForResource; a tag change issues TagResource/UntagResource only

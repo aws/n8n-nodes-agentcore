@@ -459,7 +459,21 @@ delete a harness that still has named endpoints, so the node first deletes the
 endpoint it manages (the **Endpoint Name** one, waiting for any build to finish)
 and re-creates it afterwards. If the harness has other named endpoints, for example
 one created in the console, Force Recreate stops and names them rather than delete
-them. Managed memory is disassociated, not deleted. With a named endpoint, Force
+them.
+
+**Force Recreate and managed memory.** Managed memory (the default) is named after
+the harness, and AgentCore cannot re-attach an existing managed memory store to a
+new harness. So when the harness has managed memory, Force Recreate stops before
+deleting anything unless you choose what happens to that memory:
+
+- Turn on **Provisioning Options ▸ Delete Managed Memory** to delete it with the
+  harness. Its stored conversations and long-term memory are lost; the node waits
+  until the harness and the memory are gone, then rebuilds with fresh managed memory.
+- Or keep it: set **Memory Mode** to *Bring Your Own ARN* with the memory ARN the
+  error message shows, and run Force Recreate again. The rebuilt harness uses the
+  kept memory.
+
+With BYO or disabled memory, Force Recreate keeps the memory store and proceeds. With a named endpoint, Force
 Recreate runs two deletions and three builds, so expect it to take 15 to 20
 minutes (about 18 minutes in our testing); without one, about 5.
 
@@ -660,6 +674,7 @@ zero runtime dependencies, and **is verified**. It is listed at
 | **OAuth invoke returns 401 / Unauthorized** | The harness needs an **inbound JWT authorizer** configured, and the Bearer Token must be a valid, unexpired JWT from that IdP whose `aud`/`client_id`/scopes satisfy the authorizer. See [OAuth Bearer invoke](#oauth-bearer-invoke). |
 | **"The provided model identifier is invalid"** | Bedrock does not offer that model ID to your account in that Region (access not enabled, a typo, or a model still rolling out). Check it in the Bedrock console for the Region, and use a cross-Region profile ID such as `us.` or `global.` where the model requires one. |
 | **Invoking an endpoint fails right after creating it, or a run takes minutes after changing Endpoint Name / Target Version** | Each endpoint build takes about 4 minutes. The node waits for `READY`; if it reports the endpoint is still building after 10 minutes, run the workflow again. |
+| **"Force Recreate stopped before deleting anything: harness … has managed memory"** | The rebuilt harness cannot reuse the managed memory's name while it exists. Turn on **Delete Managed Memory** (its contents are deleted), or keep it by switching Memory Mode to *Bring Your Own ARN* with the ARN in the message. See [Versions & endpoints](#versions--endpoints). |
 | **"Force Recreate cannot delete harness … named endpoints this node does not manage"** | The harness has endpoints created outside this node. Delete them (the message includes the command) if they are no longer needed, then run again. |
 | **Run ends with `stopReason: "hook_stopped"`** | A lifecycle hook denied the invocation or a tool result. The output `hookEvents` names the hook and its reason. |
 | **Run ends with `stopReason: "guardrail_intervened"`** | An Amazon Bedrock Guardrail in Model Options blocked the input or output. |
