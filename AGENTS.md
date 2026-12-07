@@ -41,7 +41,7 @@ authoritative for the conventions below.
 │           ├── environment.ts                # VPC network + filesystem mounts + container artifact
 │           ├── harnessOptions.ts             # allowed tools, truncation, tags, lifecycle hooks
 │           ├── skills.ts                     # buildSkillsArray() aws/git/s3/path
-│           ├── versioning.ts                 # list versions, upsert named endpoint
+│           ├── versioning.ts                 # list versions, upsert named endpoint (waits for READY), Force Recreate deletion
 │           ├── oauth.ts                       # raw-HTTPS Bearer invoke + event-stream decode
 │           ├── stream.ts                     # InvokeHarness streaming consumer (+ tool-use input)
 │           └── tools.ts                      # buildToolsArray() + configHash() for drift detection
@@ -107,6 +107,14 @@ event-stream decoder (`helpers/eventstream.ts`), and the config builders are
 directly unit-tested; keep them covered when changing behavior. vitest is a
 **dev dependency only** — it must never move to `dependencies`, since verified
 community nodes ship with zero runtime dependencies.
+
+`test/node.test.ts` drives the node's real `execute()` against an in-memory
+AgentCore (`FakeAgentCore`) and asserts which AWS request each option lands on.
+Add a case there for any change to create/update/invoke wiring, including that an
+unchanged workflow makes no mutating calls. `test/examples.test.ts` runs every
+workflow in `examples/` and `examples/templates/` through the builders and fails on
+parameters the node no longer defines, so renaming a field means updating the
+examples in the same change.
 
 Local testing against a real n8n is done via `npm link` into
 `~/.n8n/custom/`. See `README.md` "Local development" for the full flow.

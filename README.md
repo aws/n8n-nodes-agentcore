@@ -39,6 +39,11 @@ yourself to do it.
 - **Structured responses** — tool-use trace, stop reason, token usage, and latency metadata on every invocation (the node consumes the AgentCore event stream and returns the completed result; it does not yet forward partial output to n8n's streaming UI)
 - **Session persistence** — pass the same session ID across executions for multi-turn conversations
 - **Execution limits** — max iterations, max tokens, timeout
+- **Managed defaults** (0.5.0) — new nodes use AgentCore's recommended model and task-oriented system prompt when those fields are blank
+- **Allowed built-in tools** (0.5.0) — choose which managed built-in tools (shell, file editing, sub-agents, web fetch, and others) the agent may use; configured tools always stay available
+- **Lifecycle hooks** (0.5.0) — Lambda allow/deny checks and SNS / EventBridge notifications before and after each invocation and tool call
+- **Truncation, tags, and cache usage** (0.5.0) — pin context management, apply cost-allocation tags kept in sync, and see cached input tokens in the output
+- **Guardrails** — apply Amazon Bedrock Guardrails to model calls through Model Options
 
 ## Quick start
 
@@ -123,6 +128,10 @@ AWS guide's
 | **Custom container (private ECR)** | Execution role: the *Private ECR access* block — `ecr:GetDownloadUrlForLayer`/`ecr:BatchGetImage` scoped to your `repository/<name>`, and `ecr:GetAuthorizationToken` on `*` (that action can't be resource-scoped). |
 | **EFS filesystem mount** (VPC) | Execution role: `elasticfilesystem:ClientMount`/`ClientWrite` scoped to your access-point ARN. (Session-storage mounts need no extra IAM; no `ClientRootAccess`.) |
 | **Versions / named endpoints** | Caller: `ListHarnessVersions` and the `*HarnessEndpoint` actions, plus the paired `*AgentRuntimeEndpoint` actions (per the callers table). |
+| **Lifecycle hooks** | Execution role: `lambda:InvokeFunction` on each Lambda target, `sns:Publish` on each topic (plus `kms:GenerateDataKey`/`kms:Decrypt` for an encrypted topic), `events:PutEvents` on each event bus. See [Lifecycle hook targets](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/harness-security.html#harness-lifecycle-hook-permissions). |
+| **Tags** | Caller: `bedrock-agentcore:TagResource` and `UntagResource` on the harness (tags set at creation ride on `CreateHarness`; later changes use these). |
+| **Amazon Bedrock Guardrails** | Execution role: `bedrock:ApplyGuardrail` on the guardrail ARN. |
+| **Remote MCP with IAM auth** | Execution role: permission to call the MCP endpoint, for example `lambda:InvokeFunctionUrl` on a Lambda function URL. |
 | **VPC networking** | Execution role: the *VPC mode: managed image pull from private ECR* block — in VPC mode the harness pulls its **managed** container from a private ECR repo in-Region (`repository/harness-*`), so add `ecr:BatchGetImage`/`GetDownloadUrlForLayer`/`BatchCheckLayerAvailability` plus `ecr:GetAuthorizationToken`. Your subnets need **no internet access**; create VPC endpoints instead, per [Network configuration](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/harness-security.html#harness-network-config). |
 
 **On `iam:PassRole`.** The harness API itself does not require it: the
@@ -150,7 +159,7 @@ In n8n, go to **Credentials → New → Amazon Bedrock AgentCore API** and fill 
 |Secret Access Key |From your IAM user                            |
 |Session Token     |Optional. Only for temporary STS credentials. |
 |OAuth Bearer Token|Optional. JWT for OAuth-protected harnesses; used only when the node Authentication is set to OAuth Bearer Token. Leave blank for AWS SigV4. |
-|Region            |The AgentCore-supported region you want to use|
+|Region            |A Region where AgentCore harness is available. The list covers 15 commercial Regions and AWS GovCloud (US-West), where ARNs use the `aws-us-gov` partition.|
 |Execution Role ARN|The role ARN from Step 1                      |
 
 Save.
@@ -213,7 +222,7 @@ It is a fixed string on requests your workflow already makes to your own AWS acc
 The node makes no additional request, contacts no third party, and sends no workflow,
 prompt, credential, or end-user data in these headers.
 
-## v0.2 capabilities
+## Capabilities
 
 ### Models
 
@@ -223,8 +232,31 @@ Format, temperature, top-p/k, and JSON additional params. OpenAI and Gemini
 require an API Key ARN (an AgentCore Identity token-vault credential provider).
 To call OpenAI-style models through **Bedrock Mantle without a key**, pick the
 Bedrock provider and set API Format to `Responses` or `Chat Completions` with a
-Mantle model id (e.g. `openai.gpt-4o`). You can switch providers between turns of
-one session and the conversation continues.
+Mantle model id (e.g. `openai.gpt-oss-120b`). You can switch providers between turns
+of one session and the conversation continues.
+
+Any Bedrock model or cross-Region inference profile ID works in **Model ID**, for
+example `global.anthropic.claude-opus-5`, `us.anthropic.claude-sonnet-5-5`, or
+Amazon Ergo (`us.amazon.ergo-1.0` for US Regions, `global.amazon.ergo-1.0` for
+Global). The model must be available to your account in that Region; Bedrock
+reports "The provided model identifier is invalid" when it is not.
+
+**Leave Model ID blank** (new nodes, node version 3) to use AgentCore's current
+recommended model, and leave **System Prompt** blank to use its managed,
+task-oriented system prompt. AWS updates both over time; set the fields to pin them.
+
+**Amazon Bedrock Guardrails.** Add a `guardrailConfig` to **Model Options ▸
+Additional Params (JSON)** with the Bedrock provider and the default
+`converse_stream` format:
+
+```json
+{ "guardrailConfig": { "guardrailIdentifier": "arn:aws:bedrock:us-west-2:111122223333:guardrail/abc123", "guardrailVersion": "1" } }
+```
+
+The execution role needs `bedrock:ApplyGuardrail` on the guardrail, which must be in
+the same Region as the model call. When the guardrail intervenes, `stopReason` is
+`guardrail_intervened`. See
+[Apply Amazon Bedrock Guardrails](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/harness-models.html#harness-model-guardrails).
 
 ### Memory & sessions
 
@@ -415,6 +447,20 @@ Name** (+ optional **Target Version**) to create or update a named endpoint
 pinned to a version. Use **Additional Options ▸ Endpoint (Qualifier)** to invoke
 a specific endpoint instead of the latest version.
 
+Each endpoint create or update runs its own build, which takes about 4 minutes, and
+an endpoint cannot be invoked until it is `READY`. The node waits for `READY` before
+invoking, so the first run that creates or moves an endpoint takes several minutes.
+Later runs leave an endpoint that already matches alone and return in seconds. New
+endpoints get the node's **Tags**, because an endpoint does not inherit the harness
+tags.
+
+**Force Recreate** deletes the harness and creates it again. AgentCore will not
+delete a harness that still has named endpoints, so the node first deletes the
+endpoint it manages (the **Endpoint Name** one, waiting for any build to finish)
+and re-creates it afterwards. If the harness has other named endpoints, for example
+one created in the console, Force Recreate stops and names them rather than delete
+them. Managed memory is disassociated, not deleted.
+
 > **Migrating from v0.1?** v0.2 is additive — existing workflows keep working.
 > The one behavior change to know: memory now defaults to **Managed** for new
 > placements (a populated Memory ARN is still honored as BYO; set Memory Mode =
@@ -571,10 +617,11 @@ zero runtime dependencies, and **is verified**. It is listed at
 |------------------|-------------------------------------------------------------------------------------------------|
 |**v0.1**          |Run Agent, Invoke Existing, MCP / Browser / Code Interpreter / Gateway tools, sessions|
 |**v0.2**          |Multi-provider models, managed memory, VPC, custom containers, filesystem mounts, skills, inline functions, versions & endpoints|
-|**v0.4** (current)|OAuth Bearer Token moved to the credential, Add Tools / Add Skills toggles, AWS calls through n8n's HTTP helper, node `typeVersion` 2|
-|**later**         |Streaming partial output to n8n's streaming UI, ExecuteCommand (shell) with Bearer, custom Browser/Code Interpreter resources, CloudFormation quick-create, Export to Code, Step Functions|
+|**v0.4**          |OAuth Bearer Token moved to the credential, Add Tools / Add Skills toggles, AWS calls through n8n's HTTP helper, node `typeVersion` 2|
+|**v0.5** (current)|Managed defaults (node `typeVersion` 3), allowed built-in tools, lifecycle hooks, truncation, tags, remote MCP IAM auth, cache usage, GovCloud (US-West)|
+|**later**         |Streaming partial output to n8n's streaming UI, AgentCore connections, environment variables, inbound JWT authorizer, ExecuteCommand (shell) with Bearer, custom Browser/Code Interpreter resources, CloudFormation quick-create, Export to Code, Step Functions|
 
-## Limitations (v0.2)
+## Limitations
 
 - **No shell ExecuteCommand.** `InvokeAgentRuntimeCommand` (root shell in the
   microVM, not scoped by `allowedTools`) is intentionally not exposed for
@@ -589,6 +636,14 @@ zero runtime dependencies, and **is verified**. It is listed at
   harness; the old one remains in your account until manually deleted.
 - **Inline functions are stateless across calls.** The tool-result round-trip is
   a two-node pattern (Tool Results field), not an in-node interactive pause.
+- **Allowed Built-in Tools limits choice, not capability.** With Shell removed, an
+  agent that has Code Interpreter can still run commands in the Code Interpreter
+  sandbox.
+- **Some settings cannot be reset by clearing them.** UpdateHarness keeps a stored
+  value when a field is omitted, so clearing Truncation or a previously set System
+  Prompt keeps the last value on an existing harness. Use Force Recreate.
+- **AgentCore connections (preview)** are not exposed yet; AWS documents them as a
+  console option without an API field.
 
 ## Troubleshooting
 
@@ -601,6 +656,11 @@ zero runtime dependencies, and **is verified**. It is listed at
 | **OpenAI / Gemini model errors about a missing key** | Direct OpenAI/Gemini require an **API Key ARN** (a token-vault credential provider) in Model Options. To use OpenAI-style models without a key, pick the **Bedrock** provider with API Format `Responses`/`Chat Completions` and a Mantle model id. |
 | **Two "Amazon Bedrock AgentCore" nodes in the palette** | A leftover/older install. Remove the stale package from `~/.n8n/nodes` (or `~/.n8n/custom`), then fully restart n8n and open a fresh browser tab. |
 | **OAuth invoke returns 401 / Unauthorized** | The harness needs an **inbound JWT authorizer** configured, and the Bearer Token must be a valid, unexpired JWT from that IdP whose `aud`/`client_id`/scopes satisfy the authorizer. See [OAuth Bearer invoke](#oauth-bearer-invoke). |
+| **"The provided model identifier is invalid"** | Bedrock does not offer that model ID to your account in that Region (access not enabled, a typo, or a model still rolling out). Check it in the Bedrock console for the Region, and use a cross-Region profile ID such as `us.` or `global.` where the model requires one. |
+| **Invoking an endpoint fails right after creating it, or a run takes minutes after changing Endpoint Name / Target Version** | Each endpoint build takes about 4 minutes. The node waits for `READY`; if it reports the endpoint is still building after 10 minutes, run the workflow again. |
+| **"Force Recreate cannot delete harness … named endpoints this node does not manage"** | The harness has endpoints created outside this node. Delete them (the message includes the command) if they are no longer needed, then run again. |
+| **Run ends with `stopReason: "hook_stopped"`** | A lifecycle hook denied the invocation or a tool result. The output `hookEvents` names the hook and its reason. |
+| **Run ends with `stopReason: "guardrail_intervened"`** | An Amazon Bedrock Guardrail in Model Options blocked the input or output. |
 | **Changed config but the agent behaves the same** | The node updates the harness only when the config hash changes. Confirm the field actually changed; the output `harness.version` increments on each update. |
 | **Node not in the palette after install** | Fully restart the n8n process (not just reload the browser) and open a fresh/incognito tab — n8n caches the node palette and icons. |
 
