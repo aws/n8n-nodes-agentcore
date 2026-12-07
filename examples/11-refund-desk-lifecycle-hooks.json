@@ -1,0 +1,109 @@
+{
+  "name": "AgentCore — Refund Desk with Lifecycle Hooks",
+  "nodes": [
+    {
+      "parameters": {},
+      "name": "Manual Trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        240,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "agentName": "refund_desk",
+        "systemPrompt": "You are a customer-support agent for an online store. Investigate the request, then call issue_refund with the order id and amount when a refund is justified. Tell the customer what happened.",
+        "prompt": "Order A-1042 arrived broken. It cost $640. Please refund me.",
+        "addTools": true,
+        "tools": {
+          "tool": [
+            {
+              "type": "inline_function",
+              "name": "issue_refund",
+              "description": "Issue a refund for an order. Amount in US dollars.",
+              "inputSchema": "{\n  \"type\": \"object\",\n  \"properties\": {\n    \"orderId\": { \"type\": \"string\" },\n    \"amount\": { \"type\": \"number\" }\n  },\n  \"required\": [\"orderId\", \"amount\"]\n}"
+            }
+          ]
+        },
+        "additionalOptions": {
+          "allowedBuiltInTools": [],
+          "timeoutSeconds": 300
+        },
+        "provisioningOptions": {
+          "memoryMode": "disabled",
+          "lifecycleHooks": {
+            "hook": [
+              {
+                "event": "before_tool_call",
+                "name": "refund_policy",
+                "targetType": "lambda",
+                "targetArn": "arn:aws:lambda:us-west-2:123456789012:function:REPLACE_WITH_refund_policy",
+                "lambdaTimeoutSeconds": 10,
+                "failureMode": "deny"
+              },
+              {
+                "event": "after_invocation",
+                "name": "refund_audit",
+                "targetType": "eventBridge",
+                "targetArn": "arn:aws:events:us-west-2:123456789012:event-bus/REPLACE_WITH_audit_bus"
+              }
+            ]
+          },
+          "tags": "{\"workflow\": \"refund-desk\"}"
+        }
+      },
+      "name": "Refund Agent",
+      "type": "@aws/n8n-nodes-agentcore.agentCoreHarness",
+      "typeVersion": 3,
+      "position": [
+        480,
+        300
+      ],
+      "credentials": {
+        "agentCoreApi": {
+          "id": "1",
+          "name": "AgentCore creds"
+        }
+      },
+      "notes": "Replace the two hook ARNs with your own. refund_policy is a Lambda that returns {\"decision\": \"deny\", \"reason\": ...} for refunds above your auto-approval limit (see the AgentCore lifecycle hooks guide for the payload), and refund_audit is an EventBridge bus that can start an n8n audit workflow. The execution role needs lambda:InvokeFunction and events:PutEvents on them. Model and system prompt are left to the AgentCore managed defaults except for the instructions above."
+    },
+    {
+      "parameters": {
+        "jsCode": "// Summarise what the lifecycle hooks decided during this run.\n// hookEvents lists every hook that fired; Lambda hooks include a decision.\nconst events = $json.hookEvents ?? [];\nconst denied = events.filter((e) => e.decision === 'deny');\nconst refundRequests = ($json.toolUses ?? []).filter((t) => t.name === 'issue_refund');\n\nreturn [{\n  json: {\n    answer: $json.response,\n    stopReason: $json.stopReason,\n    refundRequested: refundRequests.map((t) => t.input),\n    // Only act on the refund when the agent actually handed it off:\n    // a before_tool_call deny skips the call even though it appears in toolUses.\n    readyForPayment: $json.stopReason === 'tool_use' && denied.length === 0,\n    hookDecisions: events.map((e) => `${e.type}/${e.name}: ${e.decision ?? 'notified'}${e.reason ? ' (' + e.reason + ')' : ''}`),\n  },\n}];"
+      },
+      "name": "Report Hook Decisions",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        720,
+        300
+      ]
+    }
+  ],
+  "connections": {
+    "Manual Trigger": {
+      "main": [
+        [
+          {
+            "node": "Refund Agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Refund Agent": {
+      "main": [
+        [
+          {
+            "node": "Report Hook Decisions",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  }
+}
