@@ -518,6 +518,8 @@ describe('lifecycle hooks wiring', () => {
 			),
 		).rejects.toThrow(/not a valid lambda ARN/);
 		expect(fake.requests).toEqual([]);
+	});
+});
 
 describe('GovCloud and defaults', () => {
 	it('accepts a GovCloud (aws-us-gov) harness ARN for Invoke Existing', async () => {
