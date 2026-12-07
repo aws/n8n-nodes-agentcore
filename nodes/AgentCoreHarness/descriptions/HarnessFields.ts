@@ -357,7 +357,19 @@ export const harnessFields: INodeProperties[] = [
 				displayName: 'Allowed Built-in Tools',
 				name: 'allowedBuiltInTools',
 				type: 'multiOptions',
-				default: [],
+				// Starts with every current built-in ticked, so adding the option and
+				// leaving it alone never silently removes all built-in tools. Untick
+				// what the agent should not have.
+				default: [
+					'edit',
+					'read',
+					'retrieve_context',
+					'shell',
+					'subagent',
+					'todo_write',
+					'web_fetch',
+					'write',
+				],
 				options: [
 					{ name: 'Edit Files', value: 'edit' },
 					{ name: 'Read Files', value: 'read' },
@@ -369,7 +381,7 @@ export const harnessFields: INodeProperties[] = [
 					{ name: 'Write Files', value: 'write' },
 				],
 				description:
-					'Restrict the managed built-in tools to the ones selected; select none for no built-in tools. The tools you configured under Tools always stay available. Without this option the agent gets the full built-in set, which AWS can extend and which adds about 3,000 input tokens to every model call. Applied per invocation, so changing it never updates the harness. This limits which tools the agent can choose, not what they can do: a configured Code Interpreter can still run system commands in its own sandbox.',
+					'Untick the built-in tools the agent should not have; all are ticked when you add this option, and unticking all of them leaves no built-in tools. Ticking all of them still fixes the set, so tools AWS adds to the managed set later are not granted. The tools you configured under Tools always stay available. Without this option the agent gets the full built-in set, which AWS can extend and which adds about 3,000 input tokens to every model call. Applied per invocation, so changing it never updates the harness. This limits which tools the agent can choose, not what they can do: a configured Code Interpreter can still run system commands in its own sandbox.',
 			},
 			{
 				displayName: 'Endpoint (Qualifier)',
@@ -392,7 +404,8 @@ export const harnessFields: INodeProperties[] = [
 				name: 'maxTokens',
 				type: 'number',
 				default: 4096,
-				description: 'Maximum output tokens per invocation',
+				description:
+					'Token budget for the whole invocation, across every model call, not a per-response limit. Without this option the service sets no token budget.',
 			},
 			{
 				displayName: 'Runtime User ID',

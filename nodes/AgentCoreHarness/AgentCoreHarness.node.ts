@@ -44,6 +44,7 @@ import {
 	listHarnessVersions,
 	listHarnessEndpoints,
 	upsertHarnessEndpoint,
+	deleteHarnessForRecreate,
 } from './helpers/versioning';
 import {
 	getAwsCredentials,
@@ -350,11 +351,19 @@ async function runAgent(
 
 		const existing = await resolveExistingHarness(controlClient, agentName);
 		if (existing) {
-			try {
-				await controlClient.deleteHarness(existing.harnessId, false);
-			} catch {
-				// best-effort; fall through to create and let AWS surface any real error
-			}
+			// Deletes the node-managed endpoint first (AgentCore will not delete a
+			// harness with named endpoints), refuses if other endpoints exist, and
+			// waits until the harness is gone before CreateHarness reuses the name.
+			const managedEndpoint = ((provisioning.endpointName as string) || '').trim() || undefined;
+			await deleteHarnessForRecreate(
+				controlClient,
+				existing.harnessId,
+				managedEndpoint,
+				false,
+				undefined,
+				undefined,
+				existing.status === 'DELETING',
+			);
 		}
 	}
 
@@ -468,6 +477,7 @@ async function runAgent(
 		controlClient,
 		record.harnessId,
 		provisioning,
+		tags,
 	);
 
 	// Summarize what was actually provisioned (memory ARN, model, version, …) so
@@ -689,6 +699,7 @@ async function manageVersionsAndEndpoints(
 	controlClient: ControlClient,
 	harnessId: string,
 	provisioning: IDataObject,
+	tags?: Record<string, string>,
 ): Promise<IDataObject> {
 	const output: IDataObject = {};
 
@@ -707,6 +718,8 @@ async function manageVersionsAndEndpoints(
 			endpointName,
 			targetVersion || undefined,
 			description || undefined,
+			undefined,
+			tags,
 		);
 		// Surface the full endpoint list too, for convenience.
 		output.endpoints = await listHarnessEndpoints(controlClient, harnessId);
@@ -841,7 +854,10 @@ function validateAgentName(name: string): void {
 }
 
 function validateHarnessArn(arn: string): void {
-	if (!/^arn:aws:bedrock-agentcore:[a-z0-9-]+:\d{12}:harness\/[A-Za-z0-9_-]+$/.test(arn)) {
+	// Any partition: arn:aws: (commercial) and arn:aws-us-gov: (GovCloud).
+	if (
+		!/^arn:aws(-[a-z-]+)?:bedrock-agentcore:[a-z0-9-]+:\d{12}:harness\/[A-Za-z0-9_-]+$/.test(arn)
+	) {
 		throw new ApplicationError(
 			`Invalid harness ARN: "${arn}". Expected format: arn:aws:bedrock-agentcore:<region>:<account-id>:harness/<harness-id>`,
 		);
@@ -849,7 +865,7 @@ function validateHarnessArn(arn: string): void {
 }
 
 function validateExecutionRoleArn(arn: string): void {
-	if (!/^arn:aws:iam::\d{12}:role\/[\w+=,.@\/-]+$/.test(arn)) {
+	if (!/^arn:aws(-[a-z-]+)?:iam::\d{12}:role\/[\w+=,.@\/-]+$/.test(arn)) {
 		throw new ApplicationError(
 			`Invalid execution role ARN: "${arn}". Expected format: arn:aws:iam::<account-id>:role/<role-name>`,
 		);

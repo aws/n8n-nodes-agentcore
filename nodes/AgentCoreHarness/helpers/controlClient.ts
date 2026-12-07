@@ -143,4 +143,11 @@ export class ControlClient {
 			body,
 		});
 	}
+
+	async deleteHarnessEndpoint(harnessId: string, endpointName: string): Promise<any> {
+		return controlRequest(this.config, {
+			method: 'DELETE',
+			path: `/harnesses/${harnessId}/endpoints/${endpointName}`,
+		});
+	}
 }
