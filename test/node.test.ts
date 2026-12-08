@@ -31,6 +31,7 @@ class FakeAgentCore {
 	harness?: IDataObject;
 	endpoints: Record<string, IDataObject> = {};
 	memoryAlive = true;
+	tags: Record<string, string> = {};
 	/** Extra stream events to emit before messageStop, e.g. hookEvent frames. */
 	extraEvents: Array<{ type: string; payload: unknown }> = [];
 
@@ -80,6 +81,7 @@ class FakeAgentCore {
 				status: 'READY',
 				harnessVersion: '1',
 			};
+			Object.assign(this.tags, (body?.tags as Record<string, string>) ?? {});
 			return json({ harness: this.harness });
 		}
 		const notFound = () => ({
@@ -102,7 +104,28 @@ class FakeAgentCore {
 			this.harness = { ...this.harness, ...body };
 			return json({ harness: this.harness });
 		}
-		if (path.startsWith('/tags/')) return { statusCode: 204, headers: {}, body: '' };
+		if (path.startsWith('/tags/')) {
+			if (method === 'GET') return json({ tags: { ...this.tags } });
+			if (method === 'POST') {
+				const incoming = (body?.tags as Record<string, string>) ?? {};
+				// Same rule as the real service: one bad character rejects the whole call.
+				const ok = /^[\p{L}\p{N}\s_.:/=+\-@]*$/u;
+				if (Object.entries(incoming).some(([k, v]) => !ok.test(k) || !ok.test(v))) {
+					return {
+						statusCode: 400,
+						headers: { 'x-amzn-errortype': 'BadRequestException:' },
+						body: JSON.stringify({
+							message:
+								'Tags can only contain letters, numbers, spaces, and the following special characters: _ . : / = + - @',
+						}),
+					};
+				}
+				Object.assign(this.tags, incoming);
+			}
+			if (method === 'DELETE')
+				for (const k of url.searchParams.getAll('tagKeys')) delete this.tags[k];
+			return { statusCode: 204, headers: {}, body: '' };
+		}
 		const ep = path.match(/^\/harnesses\/[^/]+\/endpoints(?:\/([^/]+))?$/);
 		if (ep) {
 			const name = ep[1];
@@ -301,6 +324,13 @@ describe('Run Agent wiring', () => {
 		delete records.agent.tags;
 		fake.reset();
 
+		await execute(fake, staticData, {});
+		// Never an UpdateHarness. The node records its state tags once (the hash,
+		// then the key list), then a further run makes no mutating call at all.
+		expect(fake.mutations().some((r) => r.method === 'PATCH')).toBe(false);
+		expect(fake.mutations().map((r) => r.method)).toEqual(['POST', 'POST']);
+		expect(fake.mutations()[0].path).toBe(`/tags/${ARN}`);
+		fake.reset();
 		await execute(fake, staticData, {});
 		expect(fake.mutations()).toEqual([]);
 		expect(fake.invokes()).toHaveLength(1);
@@ -675,5 +705,75 @@ describe('Force Recreate with managed memory', () => {
 		await execute(fake, {}, recreate());
 		expect(fake.requests.some((r) => r.path.startsWith('/memories/'))).toBe(false);
 		expect(fake.mutations().some((r) => r.method === 'POST' && r.path === '/harnesses')).toBe(true);
+	});
+});
+
+describe('editor (manual) runs: n8n keeps no static data between them', () => {
+	// Manual executions in the n8n editor never save workflow static data, so
+	// every run starts with an empty record and adopts the harness by name. The
+	// node's state tags must make an unchanged re-run as fast as a production run.
+	const fresh = () => ({});
+	const prov = (extra: IDataObject = {}) => ({
+		provisioningOptions: { memoryMode: 'disabled', ...extra },
+	});
+
+	it('an unchanged re-run makes no UpdateHarness and no mutation', async () => {
+		const fake = new FakeAgentCore();
+		await execute(fake, fresh(), prov({ tags: '{"team":"a"}' }));
+		fake.reset();
+		await execute(fake, fresh(), prov({ tags: '{"team":"a"}' }));
+		expect(fake.mutations()).toEqual([]);
+	});
+
+	it('changing only allowed tools or tags never updates the harness', async () => {
+		const fake = new FakeAgentCore();
+		await execute(fake, fresh(), prov({ tags: '{"team":"a","old":"x"}' }));
+		fake.reset();
+		await execute(fake, fresh(), {
+			...prov({ tags: '{"team":"b"}' }),
+			additionalOptions: { allowedBuiltInTools: ['read'] },
+		});
+		expect(fake.mutations().some((r) => r.method === 'PATCH')).toBe(false);
+		// The key the node applied earlier is removed even without static data.
+		const untag = fake
+			.mutations()
+			.find((r) => r.method === 'DELETE' && r.path.startsWith('/tags/'));
+		expect(untag?.query.getAll('tagKeys')).toEqual(['old']);
+		expect(fake.tags).toMatchObject({ team: 'b' });
+		expect(fake.tags).not.toHaveProperty('old');
+	});
+
+	it('a real config change still updates once, then stays quiet', async () => {
+		const fake = new FakeAgentCore();
+		await execute(fake, fresh(), prov());
+		fake.reset();
+		await execute(fake, fresh(), { ...prov(), systemPrompt: 'Be terse.' });
+		expect(fake.mutations().filter((r) => r.method === 'PATCH')).toHaveLength(1);
+		fake.reset();
+		await execute(fake, fresh(), { ...prov(), systemPrompt: 'Be terse.' });
+		expect(fake.mutations()).toEqual([]);
+	});
+
+	it('keeps tags it did not apply when it has no record of them', async () => {
+		const fake = new FakeAgentCore();
+		fake.harness = { harnessId: HARNESS_ID, arn: ARN, status: 'READY' };
+		fake.tags = { owner: 'platform-team' };
+		await execute(fake, fresh(), prov({ tags: '{"team":"a"}' }));
+		expect(fake.tags).toMatchObject({ owner: 'platform-team', team: 'a' });
+	});
+
+	it('falls back to one update when the state tags are missing', async () => {
+		const fake = new FakeAgentCore();
+		await execute(fake, fresh(), prov());
+		fake.tags = {};
+		fake.reset();
+		await execute(fake, fresh(), prov());
+		expect(fake.mutations().filter((r) => r.method === 'PATCH')).toHaveLength(1);
+	});
+
+	it('rejects user tags that use the node state prefix', async () => {
+		await expect(
+			execute(new FakeAgentCore(), fresh(), prov({ tags: '{"n8n-nodes-agentcore:x":"y"}' })),
+		).rejects.toThrow(/reserved for the node/);
 	});
 });

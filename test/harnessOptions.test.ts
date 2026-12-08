@@ -4,6 +4,8 @@
  */
 import { describe, it, expect, vi } from 'vitest';
 import {
+	decodeKeyList,
+	encodeKeyList,
 	buildAllowedTools,
 	buildHooks,
 	buildTruncation,
@@ -353,5 +355,19 @@ describe('withHarnessOptions hooks', () => {
 		expect(
 			withHarnessOptions(base, { hooks: [], managesHooks: true }, 'create'),
 		).not.toHaveProperty('hooks');
+	});
+});
+
+describe('node state key list encoding', () => {
+	it('round-trips keys with spaces, colons, slashes and commas', () => {
+		const keys = ['team', 'cost center', 'app:tier', 'a/b', 'x,y'];
+		expect(decodeKeyList(encodeKeyList(keys))).toEqual(keys);
+	});
+	it('uses only characters AgentCore accepts in a tag value', () => {
+		const v = encodeKeyList(['cost center', 'app:tier', 'é', 'x,y']);
+		expect(v).toMatch(/^[\p{L}\p{N}\s_.:/=+\-@]*$/u);
+	});
+	it('reads garbage as an empty list', () => {
+		expect(decodeKeyList('not,base64')).toEqual([]);
 	});
 });

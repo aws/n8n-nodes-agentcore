@@ -65,6 +65,13 @@ export class ControlClient {
 		});
 	}
 
+	async listTagsForResource(resourceArn: string): Promise<any> {
+		return controlRequest(this.config, {
+			method: 'GET',
+			path: `/tags/${encodeURIComponent(resourceArn)}`,
+		});
+	}
+
 	/** UntagResource: removes the given tag keys (`tagKeys` repeated in the query). */
 	async untagResource(resourceArn: string, tagKeys: string[]): Promise<any> {
 		return controlRequest(this.config, {

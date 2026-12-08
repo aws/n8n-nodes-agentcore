@@ -140,6 +140,9 @@ export function parseTags(raw: unknown): Record<string, string> | undefined {
 	}
 	const tags: Record<string, string> = {};
 	for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
+		if (key.startsWith(NODE_TAG_PREFIX)) {
+			throw new ApplicationError(`Tag "${key}" uses a prefix reserved for the node's own state.`);
+		}
 		if (typeof value !== 'string') {
 			throw new ApplicationError(`Tag "${key}" must have a string value.`);
 		}
@@ -331,4 +334,120 @@ export function buildHooks(hooksUi: IDataObject | undefined): IDataObject[] {
 		}
 		return { [member]: { name, target: { [targetType]: target } } };
 	});
+}
+
+/**
+ * Tags the node writes on harnesses it manages, so its state survives where n8n
+ * does not keep workflow static data: manual executions from the editor never
+ * save it, so without these every editor run re-adopts the harness and forces a
+ * multi-minute UpdateHarness. Kept separate from the user's Tags field, which
+ * never adds or removes them.
+ */
+export const NODE_TAG_CONFIG_HASH = 'n8n-nodes-agentcore:config-hash';
+export const NODE_TAG_MANAGES_HOOKS = 'n8n-nodes-agentcore:manages-hooks';
+/** Comma-separated keys of the user tags the node applied (from the Tags field). */
+export const NODE_TAG_APPLIED_KEYS = 'n8n-nodes-agentcore:tag-keys';
+const NODE_TAG_PREFIX = 'n8n-nodes-agentcore:';
+/** AWS tag values are limited to 256 characters. */
+const MAX_TAG_VALUE = 256;
+
+export interface NodeHarnessState {
+	configHash: string;
+	managesHooks: boolean;
+	/**
+	 * User tags the node applied earlier, with their current values, or
+	 * undefined when unknown (never removed then).
+	 */
+	appliedTags?: Record<string, string>;
+}
+
+export interface NodeTagClient extends TagClient {
+	listTagsForResource(resourceArn: string): Promise<unknown>;
+}
+
+/**
+ * Reads the node's state tags from a harness it is adopting. Best-effort: any
+ * error (for example a policy without ListTagsForResource) returns an empty
+ * hash, which forces one UpdateHarness, the pre-0.5.0 behaviour.
+ */
+export async function readNodeState(
+	client: NodeTagClient,
+	resourceArn: string,
+): Promise<NodeHarnessState> {
+	let tags: Record<string, string> = {};
+	try {
+		const resp = (await client.listTagsForResource(resourceArn)) as {
+			tags?: Record<string, string>;
+		};
+		tags = resp?.tags ?? {};
+	} catch {
+		tags = {};
+	}
+	const keysTag = tags[NODE_TAG_APPLIED_KEYS];
+	let appliedTags: Record<string, string> | undefined;
+	if (keysTag !== undefined) {
+		appliedTags = {};
+		for (const key of decodeKeyList(keysTag)) {
+			if (key in tags) appliedTags[key] = tags[key];
+		}
+	}
+	return {
+		configHash: tags[NODE_TAG_CONFIG_HASH] ?? '',
+		managesHooks: tags[NODE_TAG_MANAGES_HOOKS] === 'true',
+		appliedTags,
+	};
+}
+
+/**
+ * Records the node's state on the harness after a create or update.
+ * Best-effort: a policy without TagResource only loses the optimisation.
+ */
+export async function writeNodeState(
+	client: NodeTagClient,
+	resourceArn: string,
+	state: NodeHarnessState,
+): Promise<void> {
+	// The hash goes in its own call so that nothing about the key list can stop
+	// it being recorded: AgentCore rejects the whole TagResource call if any one
+	// value has a character outside letters, digits, spaces and _ . : / = + - @.
+	await bestEffortTag(client, resourceArn, {
+		[NODE_TAG_CONFIG_HASH]: state.configHash,
+		[NODE_TAG_MANAGES_HOOKS]: String(state.managesHooks),
+	});
+	if (!state.appliedTags) return;
+	const keys = encodeKeyList(Object.keys(state.appliedTags));
+	// Too many keys to record: leave the key list out, so removal falls back to
+	// "never remove" rather than recording a truncated, wrong list.
+	if (keys.length > MAX_TAG_VALUE) return;
+	await bestEffortTag(client, resourceArn, { [NODE_TAG_APPLIED_KEYS]: keys });
+}
+
+async function bestEffortTag(
+	client: NodeTagClient,
+	resourceArn: string,
+	tags: Record<string, string>,
+): Promise<void> {
+	try {
+		await client.tagResource(resourceArn, tags);
+	} catch {
+		// Ignored on purpose: a policy without TagResource only loses the optimisation.
+	}
+}
+
+/**
+ * Tag keys may themselves contain spaces, `:` and `/`, so no allowed character
+ * works as a separator. base64url of a JSON array uses only letters, digits,
+ * `-` and `_`, all of which AgentCore accepts in a tag value.
+ */
+export function encodeKeyList(keys: string[]): string {
+	return Buffer.from(JSON.stringify(keys), 'utf8').toString('base64url');
+}
+
+export function decodeKeyList(value: string): string[] {
+	try {
+		const parsed: unknown = JSON.parse(Buffer.from(value, 'base64url').toString('utf8'));
+		return Array.isArray(parsed) ? parsed.filter((k): k is string => typeof k === 'string') : [];
+	} catch {
+		return [];
+	}
 }

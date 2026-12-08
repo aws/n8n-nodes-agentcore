@@ -9,6 +9,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed (0.5.0)
 
+- **Every run from the editor updated the harness, which took about 4 minutes and
+  bumped its version each time.** n8n does not save workflow static data for manual
+  (editor) executions, so each editor run found the harness by name, did not know
+  its stored configuration, and forced an UpdateHarness. This has been in the node
+  since v0.1; it became painful once each harness update turned into a snapshot
+  build of several minutes. The node now keeps its state on the harness itself as
+  three tags (`n8n-nodes-agentcore:config-hash`, `n8n-nodes-agentcore:manages-hooks`,
+  `n8n-nodes-agentcore:tag-keys`), so an unchanged editor re-run makes no update, and
+  changing per-invocation settings (allowed tools, prompt, session) or tags returns
+  in seconds. Reading and writing these tags is best effort: without
+  `bedrock-agentcore:ListTagsForResource` / `TagResource` the node falls back to the
+  old behaviour of one update per editor run. Tag keys starting with
+  `n8n-nodes-agentcore:` are now reserved and rejected in the Tags field.
+
 - **Named endpoints were rebuilt on every run and could be invoked before they were
   ready.** Each endpoint create or update runs its own snapshot build (about 4
   minutes), and the node called UpdateHarnessEndpoint on every execution even when

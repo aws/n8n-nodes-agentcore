@@ -34,7 +34,9 @@ import {
 	buildAllowedTools,
 	buildHooks,
 	parseSelectors,
+	readNodeState,
 	syncTags,
+	writeNodeState,
 	parseTags,
 	withHarnessOptions,
 	type HarnessOptions,
@@ -398,12 +400,17 @@ async function runAgent(
 		const existing = await resolveExistingHarness(controlClient, agentName);
 		if (existing) {
 			if (existing.status === 'READY') {
-				// Adopt the live harness. We don't know its stored config hash,
-				// so we force a drift check by setting configHash to empty.
+				// Adopt the live harness. n8n does not save static data for manual
+				// (editor) executions, so this path runs on every editor run. The
+				// node's state tags carry the config hash it last applied; when they
+				// match, no update is needed. Without them, an empty hash forces one.
+				const state = await readNodeState(controlClient, existing.arn);
 				record = {
 					harnessId: existing.harnessId,
 					arn: existing.arn,
-					configHash: '',
+					configHash: state.configHash,
+					managesHooks: state.managesHooks,
+					tags: state.appliedTags,
 				};
 				staticData.harnesses![agentName] = record;
 			} else if (
@@ -428,10 +435,13 @@ async function runAgent(
 						{ itemIndex },
 					);
 				}
+				const state = await readNodeState(controlClient, existing.arn);
 				record = {
 					harnessId: existing.harnessId,
 					arn: existing.arn,
-					configHash: '',
+					configHash: state.configHash,
+					managesHooks: state.managesHooks,
+					tags: state.appliedTags,
 				};
 				staticData.harnesses![agentName] = record;
 			}
@@ -473,6 +483,11 @@ async function runAgent(
 		record.tags = tags ?? {};
 		record.managesHooks = hooks.length > 0;
 		staticData.harnesses![agentName] = record;
+		await writeNodeState(controlClient, record.arn, {
+			configHash: desiredHash,
+			managesHooks: record.managesHooks,
+			appliedTags: record.tags,
+		});
 	} else {
 		const previousTags = record.tags;
 		const previousManagesHooks = record.managesHooks;
@@ -494,6 +509,14 @@ async function runAgent(
 		// a change directly, without a multi-minute UpdateHarness.
 		record.tags = await syncTags(controlClient, record.arn, previousTags, tags);
 		staticData.harnesses![agentName] = record;
+		const tagsChanged = JSON.stringify(previousTags ?? null) !== JSON.stringify(record.tags);
+		if (updated || tagsChanged || previousTags === undefined) {
+			await writeNodeState(controlClient, record.arn, {
+				configHash: desiredHash,
+				managesHooks: record.managesHooks ?? false,
+				appliedTags: record.tags,
+			});
+		}
 	}
 
 	// Opt-in version/endpoint management (TODO(v0.2-question-9)).
