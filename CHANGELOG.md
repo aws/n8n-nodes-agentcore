@@ -9,6 +9,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed (0.5.0)
 
+- **Changing the system prompt, model, tools, skills or limits no longer rebuilds
+  the harness.** These are InvokeHarness overrides in AgentCore ("reusable
+  configuration on the harness, overrides at invocation time"), so Run Agent now
+  sends them with every call, and editing them takes effect on the next run in
+  seconds instead of waiting about 4 minutes for an UpdateHarness. Only settings
+  that cannot be overridden per call (memory, network and filesystem, custom
+  container, truncation, lifecycle hooks) update the harness. Clearing one of the
+  per-call fields sends nothing, so the value stored on the harness applies;
+  UpdateHarness cannot clear the model, system prompt or limits either, so use
+  Force Recreate for a full reset (unchanged from 0.4.x). When the node manages a named endpoint (Endpoint Name set), every change still
+  updates the harness so the published version captures it. Existing workflows
+  are adopted without an update. The output's `harness.model` and tool counts now
+  report what the run used.
+
 - **Every run from the editor updated the harness, which took about 4 minutes and
   bumped its version each time.** n8n does not save workflow static data for manual
   (editor) executions, so each editor run found the harness by name, did not know

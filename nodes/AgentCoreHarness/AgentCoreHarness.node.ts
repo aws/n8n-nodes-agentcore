@@ -18,7 +18,7 @@ import {
 import { createHash, randomUUID } from 'crypto';
 
 import { harnessFields } from './descriptions/HarnessFields';
-import { buildToolsArray, configHash, type ToolConfig } from './helpers/tools';
+import { buildToolsArray, configHash, deployConfigHash, type ToolConfig } from './helpers/tools';
 import { buildModelConfig, type ModelProvider } from './helpers/model';
 import { buildMemoryConfig, buildMemoryUpdate, type MemoryMode } from './helpers/memory';
 import {
@@ -325,7 +325,7 @@ async function runAgent(
 	const tags = parseTags(provisioning.tags);
 	const hooks = buildHooks(provisioning.lifecycleHooks as IDataObject | undefined);
 
-	const desiredHash = configHash({
+	const hashInput = {
 		model: cfg.modelConfig,
 		systemPrompt: cfg.systemPrompt,
 		tools: cfg.tools,
@@ -338,7 +338,15 @@ async function runAgent(
 		timeoutSeconds: cfg.timeoutSeconds,
 		truncation,
 		hooks,
-	});
+	};
+	// The full hash covers every field. It is what 0.4.x recorded, and it is
+	// still used when the node manages a named endpoint: an endpoint publishes a
+	// harness version for other callers, so every change must reach a version.
+	const fullHash = configHash(hashInput);
+	// Otherwise model, system prompt, tools, skills and limits travel with each
+	// invocation and only deploy-time settings need an UpdateHarness.
+	const publishesEndpoint = ((provisioning.endpointName as string) || '').trim() !== '';
+	const desiredHash = publishesEndpoint ? fullHash : deployConfigHash(hashInput);
 
 	// Resolve harness: existing match, drift-update, or create.
 	let record = staticData.harnesses![agentName];
@@ -491,6 +499,11 @@ async function runAgent(
 	} else {
 		const previousTags = record.tags;
 		const previousManagesHooks = record.managesHooks;
+		// A record written by 0.4.x (or in endpoint mode) holds the full hash. If
+		// it matches, the harness already has exactly this configuration, so adopt
+		// the new hash without an update.
+		const migrated = record.configHash !== desiredHash && record.configHash === fullHash;
+		if (migrated) record.configHash = desiredHash;
 		const updated = record.configHash !== desiredHash;
 		if (updated) {
 			record = await updateHarness(
@@ -510,7 +523,7 @@ async function runAgent(
 		record.tags = await syncTags(controlClient, record.arn, previousTags, tags);
 		staticData.harnesses![agentName] = record;
 		const tagsChanged = JSON.stringify(previousTags ?? null) !== JSON.stringify(record.tags);
-		if (updated || tagsChanged || previousTags === undefined) {
+		if (updated || migrated || tagsChanged || previousTags === undefined) {
 			await writeNodeState(controlClient, record.arn, {
 				configHash: desiredHash,
 				managesHooks: record.managesHooks ?? false,
@@ -530,6 +543,9 @@ async function runAgent(
 	// Summarize what was actually provisioned (memory ARN, model, version, …) so
 	// the user can see it in the node output instead of guessing.
 	const harnessSummary = await getHarnessSummary(controlClient, record.harnessId);
+	// Report what this run used. The harness may still hold older defaults for
+	// fields the node now sends per invocation.
+	if (harnessSummary) applyInvocationOverrides(harnessSummary, cfg);
 
 	const sessionInput = (ctx.getNodeParameter('sessionId', itemIndex, '') as string).trim();
 	const sessionId = resolveSessionId(sessionInput);
@@ -546,7 +562,11 @@ async function runAgent(
 		harnessArn: record.arn,
 		runtimeSessionId: sessionId,
 		messages,
+		// Per-invocation overrides: the values in the node always win over the
+		// defaults stored on the harness, with no UpdateHarness needed.
 		modelConfig: cfg.modelConfig,
+		systemPrompt: cfg.systemPrompt.trim() ? cfg.systemPrompt : undefined,
+		tools: cfg.tools.length > 0 ? cfg.tools : undefined,
 		skills: cfg.skills,
 		allowedTools,
 		actorId: cfg.actorId,
@@ -1044,6 +1064,18 @@ function summarizeHarness(h: any): IDataObject {
 	if (h.truncation?.strategy) summary.truncation = h.truncation;
 
 	return summary;
+}
+
+function applyInvocationOverrides(summary: IDataObject, cfg: ResolvedConfig): void {
+	if (cfg.modelConfig) {
+		const sum = summarizeHarness({ model: cfg.modelConfig });
+		if (sum.model) summary.model = sum.model;
+	}
+	if (cfg.tools.length > 0) {
+		summary.configuredToolCount = cfg.tools.length;
+		summary.toolCount = cfg.tools.length;
+	}
+	if (cfg.skills.length > 0) summary.skillCount = cfg.skills.length;
 }
 
 /** Extracts the harnessId (the `<name>-<10char>` suffix) from a harness ARN. */

@@ -284,3 +284,28 @@ export function configHash(input: {
 	const normalized = JSON.stringify(fields);
 	return createHash('sha256').update(normalized).digest('hex');
 }
+
+/**
+ * Hash of the settings that can only be applied by UpdateHarness: memory,
+ * network/filesystem environment, custom container, truncation and lifecycle
+ * hooks. Model, system prompt, tools, skills and limits are InvokeHarness
+ * overrides ("reusable configuration on the harness, overrides at invocation
+ * time", harness-models.html), so the node sends them with every call and a
+ * change to them never needs a multi-minute harness update.
+ *
+ * Clearing one of those fields sends nothing per call, so the value stored on
+ * the harness applies. UpdateHarness cannot clear model, system prompt or
+ * limits either ("if not specified, the existing value is retained"), so no
+ * update would help; the docs point to Force Recreate for a full reset.
+ */
+export function deployConfigHash(input: Parameters<typeof configHash>[0]): string {
+	const fields: Record<string, unknown> = {
+		scheme: 'deploy-v1',
+		memory: input.memory ?? null,
+		environment: input.environment ?? null,
+		environmentArtifact: input.environmentArtifact ?? null,
+		truncation: input.truncation ?? null,
+		hooks: input.hooks && input.hooks.length > 0 ? input.hooks : null,
+	};
+	return createHash('sha256').update(JSON.stringify(fields)).digest('hex');
+}

@@ -442,7 +442,20 @@ describe('managed defaults by node version', () => {
 		const staticData = {};
 		await execute(fake, staticData, blank, 3);
 		fake.reset();
-		await execute(fake, staticData, { ...blank, additionalOptions: { maxIterations: 20 } }, 3);
+		// A deploy-time change (truncation) forces the update; limits ride along.
+		await execute(
+			fake,
+			staticData,
+			{
+				...blank,
+				additionalOptions: { maxIterations: 20 },
+				provisioningOptions: {
+					memoryMode: 'disabled',
+					truncation: { config: { strategy: 'sliding_window', messagesCount: 8 } },
+				},
+			},
+			3,
+		);
 		const patch = fake.mutations().find((r) => r.method === 'PATCH');
 		expect(patch?.body?.maxIterations).toBe(20);
 		expect(patch?.body).not.toHaveProperty('systemPrompt');
@@ -743,14 +756,17 @@ describe('editor (manual) runs: n8n keeps no static data between them', () => {
 		expect(fake.tags).not.toHaveProperty('old');
 	});
 
-	it('a real config change still updates once, then stays quiet', async () => {
+	it('a deploy-time change still updates once, then stays quiet', async () => {
 		const fake = new FakeAgentCore();
 		await execute(fake, fresh(), prov());
 		fake.reset();
-		await execute(fake, fresh(), { ...prov(), systemPrompt: 'Be terse.' });
+		const truncated = prov({
+			truncation: { config: { strategy: 'sliding_window', messagesCount: 8 } },
+		});
+		await execute(fake, fresh(), truncated);
 		expect(fake.mutations().filter((r) => r.method === 'PATCH')).toHaveLength(1);
 		fake.reset();
-		await execute(fake, fresh(), { ...prov(), systemPrompt: 'Be terse.' });
+		await execute(fake, fresh(), truncated);
 		expect(fake.mutations()).toEqual([]);
 	});
 
@@ -775,5 +791,90 @@ describe('editor (manual) runs: n8n keeps no static data between them', () => {
 		await expect(
 			execute(new FakeAgentCore(), fresh(), prov({ tags: '{"n8n-nodes-agentcore:x":"y"}' })),
 		).rejects.toThrow(/reserved for the node/);
+	});
+});
+
+describe('per-invocation overrides: model, system prompt, tools, skills, limits', () => {
+	// InvokeHarness accepts these per call and leaves the harness unchanged
+	// (verified live), so editing them must never wait for an UpdateHarness.
+	const fresh = () => ({});
+
+	it('changing system prompt, model and tools sends them per call with no update', async () => {
+		const fake = new FakeAgentCore();
+		await execute(fake, fresh(), { additionalOptions: { maxIterations: 20 } });
+		fake.reset();
+		const tools = {
+			tool: [
+				{ type: 'agentcore_code_interpreter', name: 'code_interpreter' },
+				{ type: 'agentcore_browser', name: 'browser' },
+			],
+		};
+		const out = await execute(fake, fresh(), {
+			systemPrompt: 'Be terse.',
+			modelId: 'us.anthropic.claude-sonnet-5-5',
+			tools,
+			additionalOptions: { maxIterations: 5 },
+		});
+		expect(fake.mutations().some((r) => r.method === 'PATCH')).toBe(false);
+		const body = fake.invokes()[0].body!;
+		expect(body.systemPrompt).toEqual([{ text: 'Be terse.' }]);
+		expect(body.model).toEqual({
+			bedrockModelConfig: { modelId: 'us.anthropic.claude-sonnet-5-5' },
+		});
+		expect((body.tools as IDataObject[]).map((t) => t.name)).toEqual([
+			'code_interpreter',
+			'browser',
+		]);
+		expect(body.maxIterations).toBe(5);
+		// The output reports what this run used, not the older harness default.
+		const harness = out.harness as IDataObject;
+		expect((harness.model as IDataObject).modelId).toBe('us.anthropic.claude-sonnet-5-5');
+		expect(harness.configuredToolCount).toBe(2);
+	});
+
+	it('setting a field for the first time or clearing it makes no update', async () => {
+		// UpdateHarness cannot clear model, system prompt or limits ("if not
+		// specified, the existing value is retained"), so an update would only
+		// cost minutes. Setting one needs none: the call carries it.
+		const fake = new FakeAgentCore();
+		await execute(fake, fresh(), { modelId: '', systemPrompt: '' }, 3);
+		fake.reset();
+		await execute(
+			fake,
+			fresh(),
+			{ modelId: 'us.anthropic.claude-sonnet-5-5', systemPrompt: 'Be terse.' },
+			3,
+		);
+		expect(fake.mutations().some((r) => r.method === 'PATCH')).toBe(false);
+		expect(fake.invokes()[0].body?.systemPrompt).toEqual([{ text: 'Be terse.' }]);
+		fake.reset();
+		await execute(fake, fresh(), { modelId: '', systemPrompt: '' }, 3);
+		expect(fake.mutations().some((r) => r.method === 'PATCH')).toBe(false);
+		expect(fake.invokes()[0].body).not.toHaveProperty('systemPrompt');
+		expect(fake.invokes()[0].body).not.toHaveProperty('model');
+	});
+
+	it('with a node-managed endpoint every change updates, so versions capture it', async () => {
+		const fake = new FakeAgentCore();
+		const endpoint = { provisioningOptions: { memoryMode: 'disabled', endpointName: 'prod' } };
+		await execute(fake, fresh(), endpoint);
+		fake.reset();
+		await execute(fake, fresh(), { ...endpoint, systemPrompt: 'Be terse.' });
+		expect(fake.mutations().filter((r) => r.method === 'PATCH')).toHaveLength(1);
+	});
+
+	it('adopts a harness recorded with the full hash (0.4.x) without an update', async () => {
+		const fake = new FakeAgentCore();
+		const staticData: IDataObject = {};
+		// Endpoint mode records the full hash, the same one 0.4.x wrote.
+		await execute(fake, staticData, {
+			provisioningOptions: { memoryMode: 'disabled', endpointName: 'prod' },
+		});
+		fake.reset();
+		await execute(fake, staticData, {});
+		expect(fake.mutations().some((r) => r.method === 'PATCH')).toBe(false);
+		fake.reset();
+		await execute(fake, staticData, {});
+		expect(fake.mutations()).toEqual([]);
 	});
 });
