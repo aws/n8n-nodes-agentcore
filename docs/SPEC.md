@@ -138,12 +138,13 @@ A single operation. The **Harness ARN** field is the mode discriminator: blank �
 1. Compute config hash from current field values (model union, system prompt, tools, skills, memory, environment, container, limits, and, only when set, truncation and lifecycle hooks, so 0.4.5 workflows keep their hash)
 2. Look up existing harness in workflow static data
 3. If absent, query AWS via `ListHarnesses` to find one matching the agent name (handles workflow imports, n8n restarts, lost local state)
-4. If found: reuse if config hash matches; `UpdateHarness` if hash differs (each update mints a new immutable harness version)
-5. If not found: `CreateHarness`, poll `GetHarness` until READY (a few minutes; measured about 4 minutes in us-west-2, November 2026)
-6. Apply tag changes with `TagResource` / `UntagResource` (only tags the node applied are ever removed)
-7. Optionally manage versions/endpoints (list versions, create/pin a named endpoint). An endpoint that already matches is left alone; after a create or update the node polls `GetHarnessEndpoint` until `READY`, since each endpoint build takes about 4 minutes
-8. `GetHarness` to summarize what was provisioned (memory ARN, model, version, truncation) for the output
-9. `InvokeHarness` (SigV4 path) or Bearer path, both via `this.helpers.httpRequest`, streaming, accumulate response, with `allowedTools` when a restriction is set
+4. If found in AWS, read the node's state tags (`ListTagsForResource`: `n8n-nodes-agentcore:config-hash`, `:manages-hooks`, `:tag-keys`) to recover what static data would have held. n8n does not persist static data for manual (editor) executions, so without this every editor run forced an update. Missing or unreadable tags fall back to one `UpdateHarness`
+5. Reuse if config hash matches; `UpdateHarness` if hash differs (each update mints a new immutable harness version, about 4 minutes)
+6. If not found: `CreateHarness`, poll `GetHarness` until READY (a few minutes; measured about 4 minutes in us-west-2, November 2026)
+7. Apply tag changes with `TagResource` / `UntagResource` (only tags the node applied are ever removed), then write the state tags after any create, update or tag change. The tag-key list is base64url-encoded because tag values cannot contain commas
+8. Optionally manage versions/endpoints (list versions, create/pin a named endpoint). An endpoint that already matches is left alone; after a create or update the node polls `GetHarnessEndpoint` until `READY`, since each endpoint build takes about 4 minutes
+9. `GetHarness` to summarize what was provisioned (memory ARN, model, version, truncation) for the output
+10. `InvokeHarness` (SigV4 path) or Bearer path, both via `this.helpers.httpRequest`, streaming, accumulate response, with `allowedTools` when a restriction is set
 
 **Force Recreate:** if the harness has managed memory and the workflow still uses managed memory, stop before deleting anything unless **Delete Managed Memory** is on (managed memory is named after the harness and cannot be re-attached as managed, so a kept store blocks the rebuild). Then delete the node-managed endpoint (after any build finishes), refuse if other named endpoints exist, delete the harness (and its managed memory when opted in), poll until both are gone, and create it again. With BYO or disabled memory the store is kept.
 
@@ -240,7 +241,7 @@ Grant only the statements for features actually used.
 
 Attached to the IAM user/role whose access key/secret are stored in the n8n credential.
 
-Base actions: `bedrock-agentcore:` CreateHarness, GetHarness, UpdateHarness, ListHarnesses, DeleteHarness, InvokeHarness, plus the paired runtime actions (CreateAgentRuntime, UpdateAgentRuntime, DeleteAgentRuntime, InvokeAgentRuntime) — harness APIs authorize against both the harness resource and the underlying AgentCore Runtime resource. v0.2 adds, per the callers table: `CreateMemory`/`UpdateMemory`/`DeleteMemory` (managed memory is the default), `ListHarnessVersions`, the `*HarnessEndpoint` actions, and the paired `*AgentRuntimeEndpoint` actions. 0.5.0 adds `TagResource`/`UntagResource` (only when Tags is used) and `DeleteHarnessEndpoint` (Force Recreate on a harness with the node-managed endpoint). All actions except ListHarnesses are scoped to `arn:aws:bedrock-agentcore:<region>:<account>:harness/*` (Runtime/Memory companions use `…:<account>:*` since those ARNs are service-generated); ListHarnesses requires `Resource: "*"`.
+Base actions: `bedrock-agentcore:` CreateHarness, GetHarness, UpdateHarness, ListHarnesses, DeleteHarness, InvokeHarness, plus the paired runtime actions (CreateAgentRuntime, UpdateAgentRuntime, DeleteAgentRuntime, InvokeAgentRuntime) — harness APIs authorize against both the harness resource and the underlying AgentCore Runtime resource. v0.2 adds, per the callers table: `CreateMemory`/`UpdateMemory`/`DeleteMemory` (managed memory is the default), `ListHarnessVersions`, the `*HarnessEndpoint` actions, and the paired `*AgentRuntimeEndpoint` actions. 0.5.0 adds `TagResource`/`UntagResource` and `ListTagsForResource` (node state tags, plus Tags when used; best effort, without them editor runs update the harness once each) and `DeleteHarnessEndpoint` (Force Recreate on a harness with the node-managed endpoint). All actions except ListHarnesses are scoped to `arn:aws:bedrock-agentcore:<region>:<account>:harness/*` (Runtime/Memory companions use `…:<account>:*` since those ARNs are service-generated); ListHarnesses requires `Resource: "*"`.
 
 `iam:PassRole` is not required by the harness API itself: the execution role ARN is passed to CreateHarness as a parameter and assumed by the AgentCore service, not passed by the caller. Note that CreateHarness provisions several underlying resources (AgentCore Runtime, runtime endpoint, memory store, workload identity) and IAM authorizes each against its own resource type, so a first run in a fresh account may surface additional caller grants — `iam:PassRole` on the execution role, `CreateAgentRuntime`, `CreateAgentRuntimeEndpoint`, `iam:CreateServiceLinkedRole`, and `CreateWorkloadIdentity` have all been reported. The AWS harness security guide is the source of truth.
 
@@ -382,7 +383,7 @@ ignored, is now sent.
 
 - **Resource-ARN tightening for production** — the documented IAM defaults use resource-type wildcards (`memory/*`, `gateway/*`, `harness_*`) because the node auto-provisions resources with service-generated names. Production deployments should tighten to exact ARNs; AppSec to confirm the published default is acceptable.
 - **Session-continuity default** — blank Session ID currently generates a random UUID (new conversation each run), matching the raw service contract. Whether to make persistence the default (deterministic per-node/per-actor id) is an open UX decision; v0.2 ships the visible `sessionSource` flag + docs as the safe interim step.
-- **Harness lifecycle cost optimization** — `ListHarnesses` on every static-data cache miss may be slow for accounts with many harnesses; manual runs also re-version on each execution since static data isn't persisted. Fast-follow.
+- **Harness lifecycle cost optimization** — `ListHarnesses` on every static-data cache miss may be slow for accounts with many harnesses; manual runs re-versioning on each execution was fixed in 0.5.0 with node state tags. Fast-follow for the ListHarnesses cost.
 - **`ExecuteCommand` (shell)** — intentionally deferred (root shell, not scoped by `allowedTools`).
 
 ## 15. Glossary

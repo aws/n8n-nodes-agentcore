@@ -130,6 +130,7 @@ AWS guide's
 | **Versions / named endpoints** | Caller: `ListHarnessVersions` and the `*HarnessEndpoint` actions, plus the paired `*AgentRuntimeEndpoint` actions (per the callers table). |
 | **Lifecycle hooks** | Execution role: `lambda:InvokeFunction` on each Lambda target, `sns:Publish` on each topic (plus `kms:GenerateDataKey`/`kms:Decrypt` for an encrypted topic), `events:PutEvents` on each event bus. See [Lifecycle hook targets](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/harness-security.html#harness-lifecycle-hook-permissions). |
 | **Tags** | Caller: `bedrock-agentcore:TagResource` and `UntagResource` on the harness (tags set at creation ride on `CreateHarness`; later changes use these). |
+| **Fast editor re-runs** (recommended for Run Agent) | Caller: `bedrock-agentcore:ListTagsForResource` and `TagResource` on the harness. The node keeps its own state in three `n8n-nodes-agentcore:` tags on the harness, because n8n does not save workflow static data for runs started from the editor. Without these permissions each editor run updates the harness once (about 4 minutes). |
 | **Amazon Bedrock Guardrails** | Execution role: `bedrock:ApplyGuardrail` on the guardrail ARN. |
 | **Remote MCP with IAM auth** | Execution role: permission to call the MCP endpoint, for example `lambda:InvokeFunctionUrl` on a Lambda function URL. |
 | **VPC networking** | Execution role: the *VPC mode: managed image pull from private ECR* block — in VPC mode the harness pulls its **managed** container from a private ECR repo in-Region (`repository/harness-*`), so add `ecr:BatchGetImage`/`GetDownloadUrlForLayer`/`BatchCheckLayerAvailability` plus `ecr:GetAuthorizationToken`. Your subnets need **no internet access**; create VPC endpoints instead, per [Network configuration](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/harness-security.html#harness-network-config). |
@@ -172,9 +173,9 @@ The node has a single operation. The **Harness ARN** field decides the mode.
 
 Type an Agent Name, set the system prompt and prompt, optionally turn on **Add Tools** to configure tools, and run. The node:
 
-- Creates the harness on first execution (a few minutes, about 4 in our testing), stores the ARN in workflow static data
-- Reuses the same harness on subsequent runs (~3 seconds)
-- Updates the harness if you change the model, system prompt, tools, or limits
+- Creates the harness on first execution (a few minutes, about 4 in our testing), stores the ARN in workflow static data and its own state in tags on the harness
+- Reuses the same harness on subsequent runs (~3 seconds), including runs started from the editor
+- Updates the harness if you change the model, system prompt, tools, or limits (about 4 minutes each, since every update builds a new harness version). Allowed tools, the prompt, the session and tags change in seconds
 - Streams the response back
 
 ### Fill in Harness ARN — Invoke Existing
@@ -648,6 +649,11 @@ zero runtime dependencies, and **is verified**. It is listed at
 - **First run is slow.** Harness creation takes a few minutes (about 4 minutes in
   us-west-2 in November 2026, with or without managed memory); VPC mode can take
   longer. Subsequent runs reuse the harness and return in seconds.
+- **Tag keys starting with `n8n-nodes-agentcore:` are reserved.** The node stores its
+  config hash and the list of tags it applied under that prefix on the harness, so
+  editor runs (which get no saved static data from n8n) can tell nothing changed.
+  Don't edit or remove them; if they are missing the node updates the harness once
+  and writes them again.
 - **Workflow static data** holds the harness ARN. Renaming an agent creates a new
   harness; the old one remains in your account until manually deleted.
 - **Inline functions are stateless across calls.** The tool-result round-trip is
