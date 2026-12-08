@@ -135,7 +135,7 @@ A single operation. The **Harness ARN** field is the mode discriminator: blank â
 
 **Run Agent lifecycle (ARN blank):**
 
-1. Compute config hash from current field values (model union, system prompt, tools, skills, memory, environment, container, limits, and, only when set, truncation and lifecycle hooks, so 0.4.5 workflows keep their hash)
+1. Compute the config hash. By default it covers only the deploy-time settings (memory, environment, container, truncation, lifecycle hooks); model, system prompt, tools, skills and limits are sent on every InvokeHarness instead (a cleared field sends nothing, so the stored value applies; UpdateHarness cannot clear model, system prompt or limits), per AgentCore's "reusable configuration on the harness, overrides at invocation time" model. With a node-managed endpoint (Endpoint Name set) the full hash over every field is used, so each change reaches a published version. A record holding the full hash (0.4.x, or endpoint mode) is adopted without an update when it matches
 2. Look up existing harness in workflow static data
 3. If absent, query AWS via `ListHarnesses` to find one matching the agent name (handles workflow imports, n8n restarts, lost local state)
 4. If found in AWS, read the node's state tags (`ListTagsForResource`: `n8n-nodes-agentcore:config-hash`, `:manages-hooks`, `:tag-keys`) to recover what static data would have held. n8n does not persist static data for manual (editor) executions, so without this every editor run forced an update. Missing or unreadable tags fall back to one `UpdateHarness`

@@ -175,7 +175,8 @@ Type an Agent Name, set the system prompt and prompt, optionally turn on **Add T
 
 - Creates the harness on first execution (a few minutes, about 4 in our testing), stores the ARN in workflow static data and its own state in tags on the harness
 - Reuses the same harness on subsequent runs (~3 seconds), including runs started from the editor
-- Updates the harness if you change the model, system prompt, tools, or limits (about 4 minutes each, since every update builds a new harness version). Allowed tools, the prompt, the session and tags change in seconds
+- Sends the model, system prompt, tools, skills and limits with every call (AgentCore's per-invocation overrides), so changing them takes effect on the next run in seconds. Allowed tools, the prompt, the session and tags are instant too
+- Updates the harness only for settings AgentCore can't override per call: memory, network and filesystem, custom container, truncation and lifecycle hooks (about 4 minutes, since every update builds a new harness version). Clearing one of the per-call fields sends nothing, so the value stored on the harness applies; AgentCore can't clear the stored model, system prompt or limits, so use **Force Recreate** for a full reset. With **Endpoint Name** set, every change updates the harness, so the version the endpoint publishes includes it
 - Streams the response back
 
 ### Fill in Harness ARN — Invoke Existing
