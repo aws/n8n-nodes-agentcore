@@ -44,7 +44,7 @@ authoritative for the conventions below.
 │           ├── versioning.ts                 # list versions, upsert named endpoint (waits for READY), Force Recreate deletion
 │           ├── oauth.ts                       # raw-HTTPS Bearer invoke + event-stream decode
 │           ├── stream.ts                     # InvokeHarness streaming consumer (+ tool-use input)
-│           └── tools.ts                      # buildToolsArray() + configHash() for drift detection
+│           └── tools.ts                      # buildToolsArray() + configHash() / deployConfigHash() for drift detection
 ├── docs/
 │   ├── QUICKSTART.md                 # Install to first agent reply in ~5 minutes
 │   ├── SPEC.md                       # The canonical spec - source of truth for v0.x scope
@@ -77,8 +77,10 @@ The node exposes one resource (`AgentCoreHarness`) with two operations:
 
 1. **Run Agent** (`run`) - auto-provisions a Harness on first execution
    keyed by the user-supplied **Agent Name**, reuses it on subsequent runs,
-   and calls `UpdateHarness` when the configuration hash drifts. This is
-   the primary path.
+   sends model, system prompt, tools, skills and limits as per-invocation
+   overrides, and calls `UpdateHarness` only when a deploy-time setting
+   (memory, environment, container, truncation, hooks) changes. This is the
+   primary path.
 2. **Invoke Existing Harness** (`invokeExisting`) - BYO ARN. For Harnesses
    created via the AgentCore CLI, console, CloudFormation, or Terraform.
 

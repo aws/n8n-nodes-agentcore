@@ -662,9 +662,11 @@ zero runtime dependencies, and **is verified**. It is listed at
 - **Allowed Built-in Tools limits choice, not capability.** With Shell removed, an
   agent that has Code Interpreter can still run commands in the Code Interpreter
   sandbox.
-- **Some settings cannot be reset by clearing them.** UpdateHarness keeps a stored
-  value when a field is omitted, so clearing Truncation or a previously set System
-  Prompt keeps the last value on an existing harness. Use Force Recreate.
+- **Some settings cannot be reset by clearing them.** A cleared Model, System
+  Prompt, Tools, Skills or limit sends nothing with the call, so the value stored
+  on the harness (from its creation or last update) applies; AgentCore cannot
+  clear those on update either. Clearing Truncation also keeps the last pinned
+  strategy. Use Force Recreate to return to the managed defaults.
 - **AgentCore connections (preview)** are not exposed yet; AWS documents them as a
   console option without an API field.
 
@@ -685,7 +687,7 @@ zero runtime dependencies, and **is verified**. It is listed at
 | **"Force Recreate cannot delete harness … named endpoints this node does not manage"** | The harness has endpoints created outside this node. Delete them (the message includes the command) if they are no longer needed, then run again. |
 | **Run ends with `stopReason: "hook_stopped"`** | A lifecycle hook denied the invocation or a tool result. The output `hookEvents` names the hook and its reason. |
 | **Run ends with `stopReason: "guardrail_intervened"`** | An Amazon Bedrock Guardrail in Model Options blocked the input or output. |
-| **Changed config but the agent behaves the same** | The node updates the harness only when the config hash changes. Confirm the field actually changed; the output `harness.version` increments on each update. |
+| **Changed config but the agent behaves the same** | Model, system prompt, tools, skills and limits are sent with each call, so a change applies on the next run without a new `harness.version`; check `harness.model` and `allowedTools` in the output. If you *cleared* one of them, the value stored on the harness applies (use Force Recreate). Memory, network, container, truncation and hook changes update the harness and increment `harness.version`. |
 | **Node not in the palette after install** | Fully restart the n8n process (not just reload the browser) and open a fresh/incognito tab — n8n caches the node palette and icons. |
 
 ## Getting help and contributing

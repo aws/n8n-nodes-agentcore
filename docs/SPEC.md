@@ -14,7 +14,7 @@
 
 `@aws/n8n-nodes-agentcore` is an n8n community node that integrates Amazon Bedrock AgentCore harness into n8n workflows. It lets workflow developers run production-grade AI agents — with cross-session memory, real cloud browser, real microVM code execution, multi-provider model choice, skills, and long-running sessions — without writing infrastructure code or agent code.
 
-The node auto-provisions a harness on first execution, reuses it on subsequent runs, and updates it when configuration drifts. AWS credentials are read from n8n’s encrypted credential vault per execution, never persisted. All risky execution (model inference, browser, code interpreter) happens inside AWS-managed isolated microVMs, not inside the n8n process.
+The node auto-provisions a harness on first execution, reuses it on subsequent runs, sends model, system prompt, tools, skills and limits as per-invocation overrides, and updates the harness only when a deploy-time setting (memory, environment, container, truncation, lifecycle hooks) changes. AWS credentials are read from n8n’s encrypted credential vault per execution, never persisted. All risky execution (model inference, browser, code interpreter) happens inside AWS-managed isolated microVMs, not inside the n8n process.
 
 ## 2. Goals and non-goals
 
@@ -331,7 +331,7 @@ AWS setup runbook are maintained by the team outside the published package.
 1. Create credential, save successfully (Test → "Connection successful")
 2. Blank Harness ARN — completes, returns response, harness `READY`, output shows `harness.memory.mode: managed`
 3. Re-run same workflow — fast reuse, same harness ID
-4. Modify system prompt/model/tools — `UpdateHarness`, new version, response reflects update
+4. Modify system prompt/model/tools — no `UpdateHarness`, same `harness.version`, response reflects the change on the next run (sent per invocation); a truncation change does run `UpdateHarness` and increments the version
 5. Multi-turn with a stable session ID — second turn recalls the first (`sessionSource: provided`, higher inputTokens)
 6. Tools: MCP, Code Interpreter, Browser — agent uses the tool
 7. Multi-provider: OpenAI/Gemini/LiteLLM, and a mid-session provider switch
