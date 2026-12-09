@@ -10,7 +10,9 @@ import { toolsField } from './Common';
  *
  * The **Harness ARN** field is the mode discriminator:
  *   - blank  -> Run Agent: ListHarnesses -> CreateHarness on miss ->
- *               UpdateHarness on drift -> InvokeHarness, keyed by Agent Name
+ *               UpdateHarness when a deploy-time setting changes -> InvokeHarness
+ *               with model / prompt / tools / skills / limits as per-call
+ *               overrides, keyed by Agent Name
  *               and cached in workflow static data.
  *   - filled -> Invoke Existing: InvokeHarness directly against the given ARN.
  *               Every visible config field (Model, System Prompt, Tools, Skills,
@@ -167,7 +169,7 @@ export const harnessFields: INodeProperties[] = [
 		typeOptions: { rows: 4 },
 		default: '',
 		description:
-			'Instructions that define how the agent behaves. Leave blank in Run Agent mode to use the managed AgentCore task-oriented system prompt, which AWS improves over time (node version 2 placements use a one-line generic prompt). When a harness ARN is set, this overrides the harness system prompt for this invocation only — leave blank to use the harness prompt as-is.',
+			'Instructions that define how the agent behaves. Leave blank in Run Agent mode to use the managed AgentCore task-oriented system prompt, which AWS improves over time (node version 2 placements use a one-line generic prompt). In Run Agent mode it is sent with every call, so editing it takes effect on the next run without a harness update; clearing it after the harness exists falls back to the prompt stored on the harness (use Force Recreate to return to the managed prompt). When a harness ARN is set, this overrides the harness system prompt for this invocation only — leave blank to use the harness prompt as-is.',
 	},
 	{
 		displayName: 'Prompt',
@@ -761,7 +763,7 @@ export const harnessFields: INodeProperties[] = [
 				default: '',
 				placeholder: '{ "team": "support", "cost-center": "1234" }',
 				description:
-					'Tags for cost allocation, as a JSON object of string values. Applied when the harness is created and copied to its managed runtime and memory; changing them later does not retag an existing harness (use Force Recreate).',
+					'Tags for cost allocation, as a JSON object of string values. Applied when the harness is created and copied to its managed runtime and memory. Later changes retag the harness in seconds (no harness update) but do not reach the runtime and memory created with it. Keys starting with n8n-nodes-agentcore: are reserved for the node.',
 			},
 			{
 				displayName: 'Truncation',
