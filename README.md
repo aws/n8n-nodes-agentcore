@@ -339,7 +339,9 @@ hook, in which case the run ends with a different stop reason (such as
   [Tools](https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/harness-tools.html).
 - **Additional Tool Selectors** (Additional Options). To narrow an MCP server or
   Gateway to some of its tools, list selectors such as `@my-mcp-server/read_*`.
-  A configured tool named here is limited to what you list.
+  A configured tool named here is limited to what you list. Setting this without
+  **Allowed Built-in Tools** removes every built-in tool; add that option to keep
+  the ones you want.
 - **Truncation** (Provisioning Options). Without it the harness applies
   AgentCore's managed policy, currently summarization, which can change. Add the
   Truncation group and pick **Sliding Window** (window size), **Summarization**
