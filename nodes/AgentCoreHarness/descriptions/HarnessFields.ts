@@ -353,7 +353,7 @@ export const harnessFields: INodeProperties[] = [
 				default: '',
 				placeholder: '@my-mcp-server/read_*, @my-gateway/search',
 				description:
-					'Optional, for narrowing an MCP server or Gateway to some of its tools: comma-separated selectors such as @my-mcp-server/tool_name or @my-mcp-server/read_*. A tool named here is limited to what you list; tools you configured and do not name stay fully available.',
+					'Optional, for narrowing an MCP server or Gateway to some of its tools: comma-separated selectors such as @my-mcp-server/tool_name or @my-mcp-server/read_*. A tool named here is limited to what you list; tools you configured and do not name stay fully available. Setting this without Allowed Built-in Tools removes every built-in tool (shell, files, web fetch and so on); add Allowed Built-in Tools to keep the ones you want.',
 			},
 			{
 				displayName: 'Allowed Built-in Tools',

@@ -18,10 +18,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   container, truncation, lifecycle hooks) update the harness. Clearing one of the
   per-call fields sends nothing, so the value stored on the harness applies;
   UpdateHarness cannot clear the model, system prompt or limits either, so use
-  Force Recreate for a full reset (unchanged from 0.4.x). When the node manages a named endpoint (Endpoint Name set), every change still
-  updates the harness so the published version captures it. Existing workflows
-  are adopted without an update. The output's `harness.model` and tool counts now
-  report what the run used.
+  Force Recreate for a full reset (unchanged from 0.4.x). When the node manages a
+  named endpoint (Endpoint Name set), every change still updates the harness so the
+  published version captures it. Existing workflows are adopted without an update.
+  The output's `harness.model` and tool counts now report what the run used.
+  **This applies to node version 2 workflows too, and it means the configuration
+  stored on the harness goes stale:** after an edit, the AWS console, other callers,
+  and Invoke Existing without overrides still see the model, prompt and tools the
+  harness was created with (or last updated with). This node's own runs always use
+  the current values. Use Force Recreate to write the current configuration to the
+  harness.
 
 - **Every run from the editor updated the harness, which took about 4 minutes and
   bumped its version each time.** n8n does not save workflow static data for manual
@@ -35,7 +41,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   in seconds. Reading and writing these tags is best effort: without
   `bedrock-agentcore:ListTagsForResource` / `TagResource` the node falls back to the
   old behaviour of one update per editor run. Tag keys starting with
-  `n8n-nodes-agentcore:` are now reserved and rejected in the Tags field.
+  `n8n-nodes-agentcore:` are now reserved and rejected in the Tags field. Upgrading
+  is not write-free: the first run of an existing workflow after upgrading writes
+  these tags to its harness (two TagResource calls), and adopting a harness calls
+  ListTagsForResource, so grant `bedrock-agentcore:ListTagsForResource` and
+  `TagResource` on the harness. Both calls are best effort and never fail a run.
 
 - **Named endpoints were rebuilt on every run and could be invoked before they were
   ready.** Each endpoint create or update runs its own snapshot build (about 4
@@ -84,8 +94,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   applies AgentCore's current recommended model and its managed, task-oriented system
   prompt, both of which AWS improves over time. Earlier releases always filled in
   Claude Sonnet 4.6 and the one-line prompt "You are a helpful AI assistant.", which
-  replaced those defaults. Existing workflows keep node version 2 and behave exactly as
-  before; set a Model ID or System Prompt to pin either one. Clearing a System Prompt
+  replaced those defaults. Existing workflows keep node version 2 and keep those
+  pinned defaults; set a Model ID or System Prompt to pin either one. Clearing a System Prompt
   that was previously set does not restore the managed prompt on an existing harness
   (UpdateHarness keeps the stored value); use Force Recreate.
 
