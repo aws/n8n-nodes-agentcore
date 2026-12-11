@@ -10,7 +10,9 @@ import { toolsField } from './Common';
  *
  * The **Harness ARN** field is the mode discriminator:
  *   - blank  -> Run Agent: ListHarnesses -> CreateHarness on miss ->
- *               UpdateHarness on drift -> InvokeHarness, keyed by Agent Name
+ *               UpdateHarness when a deploy-time setting changes -> InvokeHarness
+ *               with model / prompt / tools / skills / limits as per-call
+ *               overrides, keyed by Agent Name
  *               and cached in workflow static data.
  *   - filled -> Invoke Existing: InvokeHarness directly against the given ARN.
  *               Every visible config field (Model, System Prompt, Tools, Skills,
@@ -75,7 +77,7 @@ export const harnessFields: INodeProperties[] = [
 		default: '',
 		placeholder: 'global.anthropic.claude-sonnet-4-6',
 		description:
-			'Model ID. Bedrock: e.g. global.anthropic.claude-sonnet-4-6. OpenAI: e.g. gpt-5.4. Gemini: e.g. gemini-2.5-pro. LiteLLM: provider-prefixed, e.g. gemini/gemini-2.5-pro. In Run Agent mode defaults to Claude Sonnet 4.6 on Bedrock when blank. When a harness ARN is set, overrides the harness model for this invocation only — leave blank to use the harness model as-is.',
+			'Model ID. Bedrock: e.g. global.anthropic.claude-sonnet-4-6. OpenAI: e.g. gpt-5.4. Gemini: e.g. gemini-2.5-pro. LiteLLM: provider-prefixed, e.g. gemini/gemini-2.5-pro. Leave blank in Run Agent mode to use the current AgentCore recommended model, which AWS updates over time; set a model ID to keep it fixed (node version 2 placements default to Claude Sonnet 4.6). When a harness ARN is set, overrides the harness model for this invocation only — leave blank to use the harness model as-is.',
 	},
 	{
 		displayName: 'Model Options',
@@ -100,7 +102,7 @@ export const harnessFields: INodeProperties[] = [
 				default: '',
 				placeholder: 'https://my-openai-proxy.example.com/v1',
 				description:
-					'LiteLLM only. Custom endpoint URL for an OpenAI-compatible gateway, proxy, or self-hosted endpoint.',
+					'OpenAI and LiteLLM only. Custom endpoint URL for an OpenAI-compatible gateway, proxy, or self-hosted endpoint. For OpenAI the harness sends the API key to this endpoint, so use only trusted endpoints.',
 			},
 			{
 				displayName: 'API Format',
@@ -113,7 +115,7 @@ export const harnessFields: INodeProperties[] = [
 					{ name: 'Chat Completions', value: 'chat_completions' },
 				],
 				description:
-					'Bedrock/OpenAI only. For Bedrock, Responses/Chat Completions route through the Bedrock Mantle endpoint (enables OpenAI-compatible and Mantle models with no API key). For OpenAI direct, choose Responses (default) or Chat Completions.',
+					'Bedrock/OpenAI only. For Bedrock, Responses/Chat Completions route through the Bedrock Mantle endpoint (enables OpenAI-compatible and Mantle models with no API key). For OpenAI direct, choose Responses (default) or Chat Completions; Converse Stream is Bedrock-only and is not sent for OpenAI.',
 			},
 			{
 				displayName: 'API Key ARN',
@@ -167,7 +169,7 @@ export const harnessFields: INodeProperties[] = [
 		typeOptions: { rows: 4 },
 		default: '',
 		description:
-			'Instructions that define how the agent behaves. In Run Agent mode, defaults to a generic assistant prompt when left blank. When a harness ARN is set, this overrides the harness system prompt for this invocation only — leave blank to use the harness prompt as-is.',
+			'Instructions that define how the agent behaves. Leave blank in Run Agent mode to use the managed AgentCore task-oriented system prompt, which AWS improves over time (node version 2 placements use a one-line generic prompt). In Run Agent mode it is sent with every call, so editing it takes effect on the next run without a harness update; clearing it after the harness exists falls back to the prompt stored on the harness (use Force Recreate to return to the managed prompt). When a harness ARN is set, this overrides the harness system prompt for this invocation only — leave blank to use the harness prompt as-is.',
 	},
 	{
 		displayName: 'Prompt',
@@ -345,6 +347,45 @@ export const harnessFields: INodeProperties[] = [
 					'Identifier for the entity interacting with the agent (used for memory scoping). Recommended when memory is enabled. When a harness ARN is provided, sent as a per-invocation override.',
 			},
 			{
+				displayName: 'Additional Tool Selectors',
+				name: 'additionalToolSelectors',
+				type: 'string',
+				default: '',
+				placeholder: '@my-mcp-server/read_*, @my-gateway/search',
+				description:
+					'Optional, for narrowing an MCP server or Gateway to some of its tools: comma-separated selectors such as @my-mcp-server/tool_name or @my-mcp-server/read_*. A tool named here is limited to what you list; tools you configured and do not name stay fully available. Setting this without Allowed Built-in Tools removes every built-in tool (shell, files, web fetch and so on); add Allowed Built-in Tools to keep the ones you want.',
+			},
+			{
+				displayName: 'Allowed Built-in Tools',
+				name: 'allowedBuiltInTools',
+				type: 'multiOptions',
+				// Starts with every current built-in ticked, so adding the option and
+				// leaving it alone never silently removes all built-in tools. Untick
+				// what the agent should not have.
+				default: [
+					'edit',
+					'read',
+					'retrieve_context',
+					'shell',
+					'subagent',
+					'todo_write',
+					'web_fetch',
+					'write',
+				],
+				options: [
+					{ name: 'Edit Files', value: 'edit' },
+					{ name: 'Read Files', value: 'read' },
+					{ name: 'Retrieve Context', value: 'retrieve_context' },
+					{ name: 'Shell', value: 'shell' },
+					{ name: 'Subagent', value: 'subagent' },
+					{ name: 'Todo Write', value: 'todo_write' },
+					{ name: 'Web Fetch', value: 'web_fetch' },
+					{ name: 'Write Files', value: 'write' },
+				],
+				description:
+					'Untick the built-in tools the agent should not have; all are ticked when you add this option, and unticking all of them leaves no built-in tools. Ticking all of them still fixes the set, so tools AWS adds to the managed set later are not granted. The tools you configured under Tools always stay available. Without this option the agent gets the full built-in set, which AWS can extend and which adds about 3,000 input tokens to every model call. Applied per invocation, so changing it never updates the harness. This limits which tools the agent can choose, not what they can do: a configured Code Interpreter can still run system commands in its own sandbox.',
+			},
+			{
 				displayName: 'Endpoint (Qualifier)',
 				name: 'qualifier',
 				type: 'string',
@@ -365,7 +406,8 @@ export const harnessFields: INodeProperties[] = [
 				name: 'maxTokens',
 				type: 'number',
 				default: 4096,
-				description: 'Maximum output tokens per invocation',
+				description:
+					'Token budget for the whole invocation, across every model call, not a per-response limit. Without this option the service sets no token budget.',
 			},
 			{
 				displayName: 'Runtime User ID',
@@ -394,7 +436,7 @@ export const harnessFields: INodeProperties[] = [
 		typeOptions: { multipleValues: true },
 		default: {},
 		description:
-			'Results for inline-function tool calls returned by a previous invocation (stopReason "tool_use"). When set, the node sends the assistant tool-use message plus your tool result on the same session, and the agent resumes. Provide the Tool Use ID, function name, and original input from the prior output.',
+			'Results for inline-function tool calls returned by a previous invocation. Only send results when that invocation ended with stopReason "tool_use"; with lifecycle hooks a tool request can appear in toolUses and then be denied. Use the same Session ID: the harness resumes the pending call from session state using the Tool Use ID and your result.',
 		options: [
 			{
 				name: 'result',
@@ -407,7 +449,7 @@ export const harnessFields: INodeProperties[] = [
 						default: '',
 						placeholder: '={{	$json.toolUses[0	].input	}}',
 						description:
-							'The original input the model passed to the function (from the prior output). Required so the assistant tool-use message can be reconstructed.',
+							'Optional. The input the model passed to the function, from the prior output. The harness resumes from its own session state, so this is not needed to continue.',
 					},
 					{
 						displayName: 'Function Name',
@@ -475,6 +517,14 @@ export const harnessFields: INodeProperties[] = [
 					'Optional custom container image (ECR URI). Must be built for linux/arm64. The harness overrides ENTRYPOINT/CMD; your filesystem, dependencies, and env vars are available to the agent.',
 			},
 			{
+				displayName: 'Delete Managed Memory',
+				name: 'deleteManagedMemory',
+				type: 'boolean',
+				default: false,
+				description:
+					'Whether Force Recreate also deletes the harness managed memory, including its stored conversations and long-term memory. Needed to recreate a harness that uses managed memory, because the new memory reuses the same name. Has no effect without Force Recreate.',
+			},
+			{
 				displayName: 'Endpoint Description',
 				name: 'endpointDescription',
 				type: 'string',
@@ -505,8 +555,10 @@ export const harnessFields: INodeProperties[] = [
 				type: 'number',
 				default: 30,
 				typeOptions: { minValue: 3, maxValue: 365 },
-				displayOptions: { show: { memoryMode: ['managed'] } },
-				description: 'How long managed-memory events are retained (3–365 days)',
+				// Not gated on Memory Mode: in a collection that would hide it from Add
+				// Option until Memory Mode is added too, though Managed is the default.
+				description:
+					'How long managed-memory events are retained (3–365 days). Applies to managed memory, the default; ignored with BYO or disabled memory.',
 			},
 			{
 				displayName: 'Filesystem Mounts',
@@ -559,7 +611,106 @@ export const harnessFields: INodeProperties[] = [
 				type: 'boolean',
 				default: false,
 				description:
-					'Whether to delete and recreate the harness instead of updating it. Use only when an update fails or the harness is stuck. Managed memory is disassociated (not deleted) on recreate. Hidden when a Harness ARN is provided.',
+					'Whether to delete and recreate the harness instead of updating it. Use only when an update fails or the harness is stuck. With managed memory (the default) also turn on Delete Managed Memory, or keep the memory by switching Memory Mode to Bring Your Own ARN; otherwise Force Recreate stops before deleting anything. Hidden when a Harness ARN is provided.',
+			},
+			{
+				displayName: 'Lifecycle Hooks',
+				name: 'lifecycleHooks',
+				type: 'fixedCollection',
+				placeholder: 'Add Hook',
+				typeOptions: { multipleValues: true },
+				default: {},
+				description:
+					'Run your own checks or notifications at fixed points in the agent loop (up to 20). A Lambda target returns allow or deny and can block the run or skip a tool call; SNS and EventBridge targets only receive notifications. The execution role needs lambda:InvokeFunction, sns:Publish, or events:PutEvents on each target. Configuring hooks here replaces any hooks set on the harness elsewhere; removing them all here removes only hooks the node set.',
+				options: [
+					{
+						name: 'hook',
+						displayName: 'Hook',
+						values: [
+							{
+								displayName: 'Event',
+								name: 'event',
+								type: 'options',
+								default: 'before_tool_call',
+								options: [
+									{
+										name: 'Before Invocation',
+										value: 'before_invocation',
+										description:
+											'Before the agent starts. A Lambda deny stops the run (stopReason hook_stopped).',
+									},
+									{
+										name: 'Before Tool Call',
+										value: 'before_tool_call',
+										description:
+											'After the model proposes a tool call. A Lambda deny skips the call and the agent continues.',
+									},
+									{
+										name: 'After Tool Call',
+										value: 'after_tool_call',
+										description:
+											'After a tool result exists. A Lambda deny keeps the result and stops the run.',
+									},
+									{
+										name: 'After Invocation',
+										value: 'after_invocation',
+										description:
+											'After the run completes. A Lambda deny is reported but cannot retract output.',
+									},
+								],
+							},
+							{
+								displayName: 'Failure Mode',
+								name: 'failureMode',
+								type: 'options',
+								default: 'deny',
+								displayOptions: { show: { targetType: ['lambda'] } },
+								options: [
+									{ name: 'Deny (Default)', value: 'deny' },
+									{ name: 'Allow', value: 'allow' },
+								],
+								description:
+									'Decision applied when the Lambda function times out, errors, or returns an invalid response',
+							},
+							{
+								displayName: 'Lambda Timeout (Seconds)',
+								name: 'lambdaTimeoutSeconds',
+								type: 'number',
+								default: 60,
+								typeOptions: { minValue: 1, maxValue: 900 },
+								displayOptions: { show: { targetType: ['lambda'] } },
+								description: 'How long the harness waits for the decision, 1 to 900 seconds',
+							},
+							{
+								displayName: 'Name',
+								name: 'name',
+								type: 'string',
+								default: '',
+								placeholder: 'refund_policy',
+								description: 'Unique name for the hook; it appears in the output hookEvents',
+							},
+							{
+								displayName: 'Target ARN',
+								name: 'targetArn',
+								type: 'string',
+								default: '',
+								placeholder: 'arn:aws:lambda:us-west-2:123456789012:function:my-policy',
+								description: 'ARN of the Lambda function, SNS topic, or EventBridge event bus',
+							},
+							{
+								displayName: 'Target Type',
+								name: 'targetType',
+								type: 'options',
+								default: 'lambda',
+								options: [
+									{ name: 'Lambda (Allow or Deny)', value: 'lambda' },
+									{ name: 'SNS Topic (Notify)', value: 'sns' },
+									{ name: 'EventBridge Bus (Notify)', value: 'eventBridge' },
+								],
+							},
+						],
+					},
+				],
 			},
 			{
 				displayName: 'List Versions',
@@ -596,14 +747,98 @@ export const harnessFields: INodeProperties[] = [
 				name: 'memoryStrategies',
 				type: 'multiOptions',
 				default: ['SEMANTIC', 'SUMMARIZATION'],
-				displayOptions: { show: { memoryMode: ['managed'] } },
 				options: [
 					{ name: 'Semantic', value: 'SEMANTIC' },
 					{ name: 'Summarization', value: 'SUMMARIZATION' },
 					{ name: 'User Preference', value: 'USER_PREFERENCE' },
 					{ name: 'Episodic', value: 'EPISODIC' },
 				],
-				description: 'Long-term memory strategies for managed memory (1–4)',
+				description:
+					'Long-term memory strategies (1–4). Applies to managed memory, the default; ignored with BYO or disabled memory.',
+			},
+			{
+				displayName: 'Tags (JSON)',
+				name: 'tags',
+				type: 'json',
+				default: '',
+				placeholder: '{ "team": "support", "cost-center": "1234" }',
+				description:
+					'Tags for cost allocation, as a JSON object of string values. Applied when the harness is created and copied to its managed runtime and memory. Later changes retag the harness in seconds (no harness update) but do not reach the runtime and memory created with it. Keys starting with n8n-nodes-agentcore: are reserved for the node.',
+			},
+			{
+				displayName: 'Truncation',
+				name: 'truncation',
+				type: 'fixedCollection',
+				placeholder: 'Add Truncation',
+				default: {},
+				description:
+					'Pin how the harness manages a long conversation context. Without it AgentCore applies its managed policy (currently summarization), which can change. Changing the strategy updates the harness, but removing this option does NOT return it to the managed default: the last pinned strategy stays until you use Force Recreate.',
+				options: [
+					{
+						name: 'config',
+						displayName: 'Truncation',
+						values: [
+							{
+								displayName: 'Preserve Recent Messages',
+								name: 'preserveRecentMessages',
+								type: 'number',
+								default: 10,
+								displayOptions: { show: { strategy: ['summarization'] } },
+								description:
+									'Number of most recent messages kept verbatim when older turns are summarized',
+							},
+							{
+								displayName: 'Strategy',
+								name: 'strategy',
+								type: 'options',
+								default: 'sliding_window',
+								options: [
+									{
+										name: 'Sliding Window',
+										value: 'sliding_window',
+										description: 'Keep only the most recent messages',
+									},
+									{
+										name: 'Summarization',
+										value: 'summarization',
+										description: 'Summarize older turns with the harness model',
+									},
+									{
+										name: 'None',
+										value: 'none',
+										description: 'Keep the full conversation in context',
+									},
+								],
+							},
+							{
+								displayName: 'Summary Prompt',
+								name: 'summarizationSystemPrompt',
+								type: 'string',
+								typeOptions: { rows: 3 },
+								default: '',
+								displayOptions: { show: { strategy: ['summarization'] } },
+								description: 'Optional system prompt used to generate the summaries',
+							},
+							{
+								displayName: 'Summary Ratio',
+								name: 'summaryRatio',
+								type: 'number',
+								typeOptions: { numberPrecision: 2 },
+								default: 0.3,
+								displayOptions: { show: { strategy: ['summarization'] } },
+								description: 'Share of the older context to summarize, for example 0.3',
+							},
+							{
+								displayName: 'Window Size',
+								name: 'messagesCount',
+								type: 'number',
+								default: 20,
+								displayOptions: { show: { strategy: ['sliding_window'] } },
+								description: 'Number of recent messages kept in context',
+							},
+						],
+					},
+				],
 			},
 		],
 	},

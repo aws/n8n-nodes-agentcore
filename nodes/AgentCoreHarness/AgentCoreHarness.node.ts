@@ -18,7 +18,7 @@ import {
 import { createHash, randomUUID } from 'crypto';
 
 import { harnessFields } from './descriptions/HarnessFields';
-import { buildToolsArray, configHash, type ToolConfig } from './helpers/tools';
+import { buildToolsArray, configHash, deployConfigHash, type ToolConfig } from './helpers/tools';
 import { buildModelConfig, type ModelProvider } from './helpers/model';
 import { buildMemoryConfig, buildMemoryUpdate, type MemoryMode } from './helpers/memory';
 import {
@@ -29,11 +29,24 @@ import {
 	type FilesystemMount,
 } from './helpers/environment';
 import { buildSkillsArray } from './helpers/skills';
+import {
+	buildTruncation,
+	buildAllowedTools,
+	buildHooks,
+	parseSelectors,
+	readNodeState,
+	syncTags,
+	writeNodeState,
+	parseTags,
+	withHarnessOptions,
+	type HarnessOptions,
+} from './helpers/harnessOptions';
 import { invokeWithBearer } from './helpers/oauth';
 import {
 	listHarnessVersions,
 	listHarnessEndpoints,
 	upsertHarnessEndpoint,
+	deleteHarnessForRecreate,
 } from './helpers/versioning';
 import {
 	getAwsCredentials,
@@ -61,6 +74,10 @@ interface HarnessRecord {
 	harnessId: string;
 	arn: string;
 	configHash: string;
+	/** Tags the node last applied; absent for harnesses recorded before tag sync. */
+	tags?: Record<string, string>;
+	/** True once the node has applied lifecycle hooks to this harness. */
+	managesHooks?: boolean;
 }
 interface NodeStaticData {
 	harnesses?: Record<string, HarnessRecord>;
@@ -70,8 +87,15 @@ interface NodeStaticData {
 // empty so that, in ARN/invoke mode, a blank field sends no override. Run mode
 // applies these defaults in code instead, preserving the prior behavior.
 // v0.2: the service default model is Claude Sonnet 4.6 on Bedrock.
-const DEFAULT_MODEL_ID = 'global.anthropic.claude-sonnet-4-6';
-const DEFAULT_SYSTEM_PROMPT = 'You are a helpful AI assistant.';
+/**
+ * Run Agent fallbacks for node version 2 only. From version 3 a blank Model ID
+ * or System Prompt is omitted, so the harness applies AgentCore's managed
+ * defaults: the current recommended model and the task-oriented system prompt,
+ * which AWS improves over time. Version 2 placements keep these fixed values so
+ * existing workflows behave exactly as before.
+ */
+const V2_DEFAULT_MODEL_ID = 'global.anthropic.claude-sonnet-4-6';
+const V2_DEFAULT_SYSTEM_PROMPT = 'You are a helpful AI assistant.';
 
 /** Bundle of the model/config field values shared by run + invoke paths. */
 interface ResolvedConfig {
@@ -82,6 +106,10 @@ interface ResolvedConfig {
 	maxIterations?: number;
 	maxTokens?: number;
 	timeoutSeconds?: number;
+	/** Built-in tools to allow; undefined when the option was not added (no restriction). */
+	builtInTools?: string[];
+	/** Extra allowed-tool selectors, for example `@my-mcp-server/read_*`. */
+	toolSelectors: string;
 	actorId: string;
 	qualifier: string;
 	runtimeUserId: string;
@@ -93,7 +121,8 @@ export class AgentCoreHarness implements INodeType {
 		name: 'agentCoreHarness',
 		icon: 'file:agentcore.svg',
 		group: ['transform'],
-		version: 2,
+		version: [2, 3],
+		defaultVersion: 3,
 		subtitle:
 			'={{ $parameter["harnessArn"] ? "Invoke Existing harness" : ("Run Agent" + ($parameter["agentName"] ? ": " + $parameter["agentName"] : "")) }}',
 		description:
@@ -192,7 +221,8 @@ export class AgentCoreHarness implements INodeType {
 
 /**
  * Reads the model / tools / skills / limits fields shared by run and invoke.
- * `applyDefaults` substitutes the run-mode model/system-prompt fallbacks; in
+ * `applyDefaults` substitutes the run-mode model/system-prompt fallbacks (node
+ * version 2 only; version 3 leaves them blank for the managed defaults); in
  * invoke mode a blank field stays blank so no override is sent.
  */
 function resolveConfig(
@@ -202,13 +232,14 @@ function resolveConfig(
 ): ResolvedConfig {
 	const provider = ctx.getNodeParameter('modelProvider', itemIndex, 'bedrock') as ModelProvider;
 	const modelIdRaw = (ctx.getNodeParameter('modelId', itemIndex, '') as string).trim();
-	const modelId = applyDefaults && !modelIdRaw ? DEFAULT_MODEL_ID : modelIdRaw;
+	const pinnedDefaults = applyDefaults && ctx.getNode().typeVersion < 3;
+	const modelId = pinnedDefaults && !modelIdRaw ? V2_DEFAULT_MODEL_ID : modelIdRaw;
 	const modelOptions = ctx.getNodeParameter('modelOptions', itemIndex, {}) as IDataObject;
 	const modelConfig = buildModelConfig({ provider, modelId, options: modelOptions });
 
 	const systemPromptRaw = ctx.getNodeParameter('systemPrompt', itemIndex, '') as string;
 	const systemPrompt =
-		applyDefaults && !systemPromptRaw.trim() ? DEFAULT_SYSTEM_PROMPT : systemPromptRaw;
+		pinnedDefaults && !systemPromptRaw.trim() ? V2_DEFAULT_SYSTEM_PROMPT : systemPromptRaw;
 
 	// The Add Tools / Add Skills toggles gate the fields in the UI. n8n still
 	// returns a hidden field's stored value, so we honor the toggle here too:
@@ -231,6 +262,10 @@ function resolveConfig(
 		maxIterations: additional.maxIterations as number | undefined,
 		maxTokens: additional.maxTokens as number | undefined,
 		timeoutSeconds: additional.timeoutSeconds as number | undefined,
+		builtInTools: Array.isArray(additional.allowedBuiltInTools)
+			? (additional.allowedBuiltInTools as string[])
+			: undefined,
+		toolSelectors: (additional.additionalToolSelectors as string) || '',
 		actorId: (additional.actorId as string) || '',
 		qualifier: ((additional.qualifier as string) || '').trim(),
 		runtimeUserId: ((additional.runtimeUserId as string) || '').trim(),
@@ -286,7 +321,11 @@ async function runAgent(
 	}
 	validateExecutionRoleArn(executionRoleArn);
 
-	const desiredHash = configHash({
+	const truncation = buildTruncation(provisioning.truncation as IDataObject | undefined);
+	const tags = parseTags(provisioning.tags);
+	const hooks = buildHooks(provisioning.lifecycleHooks as IDataObject | undefined);
+
+	const hashInput = {
 		model: cfg.modelConfig,
 		systemPrompt: cfg.systemPrompt,
 		tools: cfg.tools,
@@ -297,27 +336,69 @@ async function runAgent(
 		maxIterations: cfg.maxIterations,
 		maxTokens: cfg.maxTokens,
 		timeoutSeconds: cfg.timeoutSeconds,
-	});
+		truncation,
+		hooks,
+	};
+	// The full hash covers every field. It is what 0.4.x recorded, and it is
+	// still used when the node manages a named endpoint: an endpoint publishes a
+	// harness version for other callers, so every change must reach a version.
+	const fullHash = configHash(hashInput);
+	// Otherwise model, system prompt, tools, skills and limits travel with each
+	// invocation and only deploy-time settings need an UpdateHarness.
+	const publishesEndpoint = ((provisioning.endpointName as string) || '').trim() !== '';
+	const desiredHash = publishesEndpoint ? fullHash : deployConfigHash(hashInput);
 
 	// Resolve harness: existing match, drift-update, or create.
 	let record = staticData.harnesses![agentName];
 
 	if (forceRecreate) {
-		// Tear down our local cache and try to delete the remote harness so
-		// CreateHarness won't collide on the unique-name constraint.
-		// deleteManagedMemory=false disassociates managed memory instead of
-		// cascade-deleting it (TODO(v0.2-question-2)) — avoids silent data loss.
-		delete staticData.harnesses![agentName];
-		record = undefined as any;
-
 		const existing = await resolveExistingHarness(controlClient, agentName);
 		if (existing) {
-			try {
-				await controlClient.deleteHarness(existing.harnessId, false);
-			} catch {
-				// best-effort; fall through to create and let AWS surface any real error
+			// Managed memory is named after the harness, so a kept managed memory
+			// store blocks a new harness that wants managed memory again (CreateHarness
+			// fails with "Memory with name ... already exists"), and AgentCore ignores
+			// a managed memory ARN on create, so it cannot be re-attached as managed.
+			// Never delete it implicitly: stop before deleting anything unless the
+			// user chose Delete Managed Memory, or uses BYO / disabled memory (no
+			// collision, and the store is kept).
+			const deleteManagedMemory = (provisioning.deleteManagedMemory as boolean) === true;
+			let managedMemoryArn: string | undefined;
+			if (existing.status !== 'DELETING') {
+				const detail = await controlClient.getHarness(existing.harnessId);
+				managedMemoryArn = detail?.harness?.memory?.managedMemoryConfiguration?.arn;
 			}
+			if (managedMemoryArn && memoryMode === 'managed' && !deleteManagedMemory) {
+				throw new NodeOperationError(
+					ctx.getNode(),
+					`Force Recreate stopped before deleting anything: harness ${existing.harnessId} has managed memory, and a new harness cannot reuse its name while that memory exists.`,
+					{
+						itemIndex,
+						description:
+							`Choose one: turn on Provisioning Options > Delete Managed Memory to delete it with the harness (its stored conversations and long-term memory are lost), ` +
+							`or keep it by setting Memory Mode to Bring Your Own ARN with Memory ARN ${managedMemoryArn} and running Force Recreate again.`,
+					},
+				);
+			}
+
+			// Deletes the node-managed endpoint first (AgentCore will not delete a
+			// harness with named endpoints), refuses if other endpoints exist, and
+			// waits until the harness (and, if deleted, its managed memory) is gone
+			// before CreateHarness reuses the name.
+			const managedEndpoint = ((provisioning.endpointName as string) || '').trim() || undefined;
+			await deleteHarnessForRecreate(
+				controlClient,
+				existing.harnessId,
+				managedEndpoint,
+				deleteManagedMemory && !!managedMemoryArn,
+				undefined,
+				undefined,
+				existing.status === 'DELETING',
+				deleteManagedMemory ? memoryIdFromArn(managedMemoryArn) : undefined,
+			);
 		}
+		// Tear down the local cache only once the remote harness is gone.
+		delete staticData.harnesses![agentName];
+		record = undefined as any;
 	}
 
 	// AWS is the source of truth. If static data is missing or stale, look up
@@ -327,12 +408,17 @@ async function runAgent(
 		const existing = await resolveExistingHarness(controlClient, agentName);
 		if (existing) {
 			if (existing.status === 'READY') {
-				// Adopt the live harness. We don't know its stored config hash,
-				// so we force a drift check by setting configHash to empty.
+				// Adopt the live harness. n8n does not save static data for manual
+				// (editor) executions, so this path runs on every editor run. The
+				// node's state tags carry the config hash it last applied; when they
+				// match, no update is needed. Without them, an empty hash forces one.
+				const state = await readNodeState(controlClient, existing.arn);
 				record = {
 					harnessId: existing.harnessId,
 					arn: existing.arn,
-					configHash: '',
+					configHash: state.configHash,
+					managesHooks: state.managesHooks,
+					tags: state.appliedTags,
 				};
 				staticData.harnesses![agentName] = record;
 			} else if (
@@ -357,10 +443,13 @@ async function runAgent(
 						{ itemIndex },
 					);
 				}
+				const state = await readNodeState(controlClient, existing.arn);
 				record = {
 					harnessId: existing.harnessId,
 					arn: existing.arn,
-					configHash: '',
+					configHash: state.configHash,
+					managesHooks: state.managesHooks,
+					tags: state.appliedTags,
 				};
 				staticData.harnesses![agentName] = record;
 			}
@@ -387,6 +476,7 @@ async function runAgent(
 		maxIterations: cfg.maxIterations,
 		maxTokens: cfg.maxTokens,
 		timeoutSeconds: cfg.timeoutSeconds,
+		harnessOptions: { truncation, tags, hooks, managesHooks: record?.managesHooks },
 	};
 
 	if (!record) {
@@ -397,16 +487,49 @@ async function runAgent(
 			provisionInput,
 			desiredHash,
 		);
+		// Tags and hooks were sent on CreateHarness.
+		record.tags = tags ?? {};
+		record.managesHooks = hooks.length > 0;
 		staticData.harnesses![agentName] = record;
-	} else if (record.configHash !== desiredHash) {
-		record = await updateHarness(
-			controlClient,
-			record.harnessId,
-			record.arn,
-			provisionInput,
-			desiredHash,
-		);
+		await writeNodeState(controlClient, record.arn, {
+			configHash: desiredHash,
+			managesHooks: record.managesHooks,
+			appliedTags: record.tags,
+		});
+	} else {
+		const previousTags = record.tags;
+		const previousManagesHooks = record.managesHooks;
+		// A record written by 0.4.x (or in endpoint mode) holds the full hash. If
+		// it matches, the harness already has exactly this configuration, so adopt
+		// the new hash without an update.
+		const migrated = record.configHash !== desiredHash && record.configHash === fullHash;
+		if (migrated) record.configHash = desiredHash;
+		const updated = record.configHash !== desiredHash;
+		if (updated) {
+			record = await updateHarness(
+				controlClient,
+				record.harnessId,
+				record.arn,
+				provisionInput,
+				desiredHash,
+			);
+		}
+		// Hooks are in the config hash, so an update applied the configured list
+		// (or [] if the node had set hooks before). After an update the node owns
+		// the hook list only if it set a non-empty one; without one, nothing changed.
+		record.managesHooks = updated ? hooks.length > 0 : previousManagesHooks;
+		// Tags are not part of the config hash: TagResource / UntagResource apply
+		// a change directly, without a multi-minute UpdateHarness.
+		record.tags = await syncTags(controlClient, record.arn, previousTags, tags);
 		staticData.harnesses![agentName] = record;
+		const tagsChanged = JSON.stringify(previousTags ?? null) !== JSON.stringify(record.tags);
+		if (updated || migrated || tagsChanged || previousTags === undefined) {
+			await writeNodeState(controlClient, record.arn, {
+				configHash: desiredHash,
+				managesHooks: record.managesHooks ?? false,
+				appliedTags: record.tags,
+			});
+		}
 	}
 
 	// Opt-in version/endpoint management (TODO(v0.2-question-9)).
@@ -414,22 +537,38 @@ async function runAgent(
 		controlClient,
 		record.harnessId,
 		provisioning,
+		tags,
 	);
 
 	// Summarize what was actually provisioned (memory ARN, model, version, …) so
 	// the user can see it in the node output instead of guessing.
 	const harnessSummary = await getHarnessSummary(controlClient, record.harnessId);
+	// Report what this run used. The harness may still hold older defaults for
+	// fields the node now sends per invocation.
+	if (harnessSummary) applyInvocationOverrides(harnessSummary, cfg);
 
 	const sessionInput = (ctx.getNodeParameter('sessionId', itemIndex, '') as string).trim();
 	const sessionId = resolveSessionId(sessionInput);
 	const messages = buildMessages(ctx, itemIndex, prompt);
 
+	// Sent per invocation (never on the harness), so changing it is instant.
+	const allowedTools = buildAllowedTools({
+		builtIns: cfg.builtInTools,
+		extraSelectors: cfg.toolSelectors,
+		configuredToolNames: cfg.tools.map((t) => t.name),
+	});
+
 	const invokePayload = buildInvokePayload({
 		harnessArn: record.arn,
 		runtimeSessionId: sessionId,
 		messages,
+		// Per-invocation overrides: the values in the node always win over the
+		// defaults stored on the harness, with no UpdateHarness needed.
 		modelConfig: cfg.modelConfig,
+		systemPrompt: cfg.systemPrompt.trim() ? cfg.systemPrompt : undefined,
+		tools: cfg.tools.length > 0 ? cfg.tools : undefined,
 		skills: cfg.skills,
+		allowedTools,
 		actorId: cfg.actorId,
 		qualifier: cfg.qualifier,
 		maxIterations: cfg.maxIterations,
@@ -445,26 +584,31 @@ async function runAgent(
 		payload: invokePayload,
 	});
 
-	return {
-		operation: 'run',
-		agentName,
-		harnessId: record.harnessId,
-		harnessArn: record.arn,
-		sessionId,
-		// "generated" means the node created a fresh session this run (Session ID
-		// left blank) — i.e. this is a NEW conversation and prior turns are not
-		// recalled. "provided" means the user supplied a stable Session ID, so the
-		// conversation continues. See the Session ID field help.
-		sessionSource: sessionInput ? 'provided' : 'generated',
-		...(cfg.actorId ? { actorId: cfg.actorId } : {}),
-		...(harnessSummary ? { harness: harnessSummary } : {}),
-		response: result.text,
-		stopReason: result.stopReason,
-		toolUses: result.toolUses,
-		usage: result.usage,
-		latencyMs: result.latencyMs,
-		...versionEndpointOutput,
-	};
+	return describeAllowedTools(
+		{
+			operation: 'run',
+			agentName,
+			harnessId: record.harnessId,
+			harnessArn: record.arn,
+			sessionId,
+			// "generated" means the node created a fresh session this run (Session ID
+			// left blank) — i.e. this is a NEW conversation and prior turns are not
+			// recalled. "provided" means the user supplied a stable Session ID, so the
+			// conversation continues. See the Session ID field help.
+			sessionSource: sessionInput ? 'provided' : 'generated',
+			...(cfg.actorId ? { actorId: cfg.actorId } : {}),
+			...(harnessSummary ? { harness: harnessSummary } : {}),
+			response: result.text,
+			stopReason: result.stopReason,
+			toolUses: result.toolUses,
+			usage: result.usage,
+			latencyMs: result.latencyMs,
+			...(result.hookEvents.length > 0 ? { hookEvents: result.hookEvents } : {}),
+			...(record.tags && Object.keys(record.tags).length > 0 ? { tags: record.tags } : {}),
+			...versionEndpointOutput,
+		},
+		allowedTools,
+	);
 }
 
 /**
@@ -488,6 +632,8 @@ async function invokeExisting(
 	const sessionId = resolveSessionId(sessionInput);
 	const messages = buildMessages(ctx, itemIndex, prompt);
 
+	const allowedTools = await resolveInvokeExistingAllowedTools(controlClient, harnessArn, cfg);
+
 	const invokePayload = buildInvokePayload({
 		harnessArn,
 		runtimeSessionId: sessionId,
@@ -496,6 +642,7 @@ async function invokeExisting(
 		systemPrompt: cfg.systemPrompt.trim() ? cfg.systemPrompt : undefined,
 		tools: cfg.tools.length > 0 ? cfg.tools : undefined,
 		skills: cfg.skills,
+		allowedTools,
 		actorId: cfg.actorId || undefined,
 		qualifier: cfg.qualifier,
 		maxIterations: cfg.maxIterations,
@@ -515,19 +662,23 @@ async function invokeExisting(
 	// Uses control-plane GetHarness, which is SigV4 even on the OAuth invoke path.
 	const harnessSummary = await getHarnessSummary(controlClient, harnessIdFromArn(harnessArn));
 
-	return {
-		operation: 'invokeExisting',
-		harnessArn,
-		sessionId,
-		sessionSource: sessionInput ? 'provided' : 'generated',
-		...(cfg.actorId ? { actorId: cfg.actorId } : {}),
-		...(harnessSummary ? { harness: harnessSummary } : {}),
-		response: result.text,
-		stopReason: result.stopReason,
-		toolUses: result.toolUses,
-		usage: result.usage,
-		latencyMs: result.latencyMs,
-	};
+	return describeAllowedTools(
+		{
+			operation: 'invokeExisting',
+			harnessArn,
+			sessionId,
+			sessionSource: sessionInput ? 'provided' : 'generated',
+			...(cfg.actorId ? { actorId: cfg.actorId } : {}),
+			...(harnessSummary ? { harness: harnessSummary } : {}),
+			response: result.text,
+			stopReason: result.stopReason,
+			toolUses: result.toolUses,
+			usage: result.usage,
+			latencyMs: result.latencyMs,
+			...(result.hookEvents.length > 0 ? { hookEvents: result.hookEvents } : {}),
+		},
+		allowedTools,
+	);
 }
 
 /* ----- invoke dispatch (SigV4 vs OAuth Bearer) ----- */
@@ -615,6 +766,7 @@ async function manageVersionsAndEndpoints(
 	controlClient: ControlClient,
 	harnessId: string,
 	provisioning: IDataObject,
+	tags?: Record<string, string>,
 ): Promise<IDataObject> {
 	const output: IDataObject = {};
 
@@ -633,6 +785,8 @@ async function manageVersionsAndEndpoints(
 			endpointName,
 			targetVersion || undefined,
 			description || undefined,
+			undefined,
+			tags,
 		);
 		// Surface the full endpoint list too, for convenience.
 		output.endpoints = await listHarnessEndpoints(controlClient, harnessId);
@@ -767,7 +921,10 @@ function validateAgentName(name: string): void {
 }
 
 function validateHarnessArn(arn: string): void {
-	if (!/^arn:aws:bedrock-agentcore:[a-z0-9-]+:\d{12}:harness\/[A-Za-z0-9_-]+$/.test(arn)) {
+	// Any partition: arn:aws: (commercial) and arn:aws-us-gov: (GovCloud).
+	if (
+		!/^arn:aws(-[a-z-]+)?:bedrock-agentcore:[a-z0-9-]+:\d{12}:harness\/[A-Za-z0-9_-]+$/.test(arn)
+	) {
 		throw new ApplicationError(
 			`Invalid harness ARN: "${arn}". Expected format: arn:aws:bedrock-agentcore:<region>:<account-id>:harness/<harness-id>`,
 		);
@@ -775,7 +932,7 @@ function validateHarnessArn(arn: string): void {
 }
 
 function validateExecutionRoleArn(arn: string): void {
-	if (!/^arn:aws:iam::\d{12}:role\/[\w+=,.@\/-]+$/.test(arn)) {
+	if (!/^arn:aws(-[a-z-]+)?:iam::\d{12}:role\/[\w+=,.@\/-]+$/.test(arn)) {
 		throw new ApplicationError(
 			`Invalid execution role ARN: "${arn}". Expected format: arn:aws:iam::<account-id>:role/<role-name>`,
 		);
@@ -904,11 +1061,30 @@ function summarizeHarness(h: any): IDataObject {
 	}
 	summary.builtInToolsAvailable = true;
 	if (Array.isArray(h.skills)) summary.skillCount = h.skills.length;
+	if (h.truncation?.strategy) summary.truncation = h.truncation;
 
 	return summary;
 }
 
+function applyInvocationOverrides(summary: IDataObject, cfg: ResolvedConfig): void {
+	if (cfg.modelConfig) {
+		const sum = summarizeHarness({ model: cfg.modelConfig });
+		if (sum.model) summary.model = sum.model;
+	}
+	if (cfg.tools.length > 0) {
+		summary.configuredToolCount = cfg.tools.length;
+		summary.toolCount = cfg.tools.length;
+	}
+	if (cfg.skills.length > 0) summary.skillCount = cfg.skills.length;
+}
+
 /** Extracts the harnessId (the `<name>-<10char>` suffix) from a harness ARN. */
+function memoryIdFromArn(arn: string | undefined): string | undefined {
+	if (!arn) return undefined;
+	const idx = arn.lastIndexOf('memory/');
+	return idx === -1 ? undefined : arn.slice(idx + 'memory/'.length);
+}
+
 function harnessIdFromArn(arn: string): string {
 	const idx = arn.lastIndexOf('harness/');
 	return idx === -1 ? '' : arn.slice(idx + 'harness/'.length);
@@ -949,6 +1125,7 @@ interface ProvisionInput {
 	maxIterations?: number;
 	maxTokens?: number;
 	timeoutSeconds?: number;
+	harnessOptions: HarnessOptions;
 }
 
 async function createHarness(
@@ -961,7 +1138,7 @@ async function createHarness(
 	const payload: IDataObject = {
 		harnessName: agentName,
 		executionRoleArn,
-		systemPrompt: [{ text: input.systemPrompt }],
+		...systemPromptField(input.systemPrompt),
 	};
 	if (input.modelConfig) payload.model = input.modelConfig;
 	if (input.tools.length > 0) payload.tools = input.tools;
@@ -973,7 +1150,9 @@ async function createHarness(
 	if (input.maxTokens !== undefined) payload.maxTokens = input.maxTokens;
 	if (input.timeoutSeconds !== undefined) payload.timeoutSeconds = input.timeoutSeconds;
 
-	const response = await controlClient.createHarness(payload);
+	const response = await controlClient.createHarness(
+		withHarnessOptions(payload, input.harnessOptions, 'create'),
+	);
 	const harness = response.harness ?? {};
 	if (!harness.harnessId || !harness.arn) {
 		throw new ApplicationError('CreateHarness did not return harnessId and arn');
@@ -1001,7 +1180,7 @@ async function updateHarness(
 	desiredHash: string,
 ): Promise<HarnessRecord> {
 	const payload: IDataObject = {
-		systemPrompt: [{ text: input.systemPrompt }],
+		...systemPromptField(input.systemPrompt),
 	};
 	if (input.modelConfig) payload.model = input.modelConfig;
 	if (input.tools.length > 0) payload.tools = input.tools;
@@ -1019,7 +1198,10 @@ async function updateHarness(
 	if (input.maxTokens !== undefined) payload.maxTokens = input.maxTokens;
 	if (input.timeoutSeconds !== undefined) payload.timeoutSeconds = input.timeoutSeconds;
 
-	await controlClient.updateHarness(harnessId, payload);
+	await controlClient.updateHarness(
+		harnessId,
+		withHarnessOptions(payload, input.harnessOptions, 'update'),
+	);
 
 	const ready = await waitForHarnessReady(controlClient, harnessId);
 	if (ready.status !== 'READY') {
@@ -1033,6 +1215,65 @@ async function updateHarness(
 
 /* ----- invoke payload builder ----- */
 
+/**
+ * Allowed tools for Invoke Existing. A restricted list disables every configured
+ * tool it does not name, so the harness's own tools must be included. When the
+ * invocation overrides Tools, those are the configured tools; otherwise they are
+ * read from GetHarness. GetHarness is only called when a restriction is set.
+ */
+async function resolveInvokeExistingAllowedTools(
+	controlClient: ControlClient,
+	harnessArn: string,
+	cfg: ResolvedConfig,
+): Promise<string[] | undefined> {
+	if (cfg.builtInTools === undefined && parseSelectors(cfg.toolSelectors).length === 0) {
+		return undefined;
+	}
+	let configuredToolNames = cfg.tools.map((t) => t.name);
+	if (configuredToolNames.length === 0) {
+		const response = await controlClient.getHarness(harnessIdFromArn(harnessArn));
+		const harnessTools = (response?.harness?.tools ?? []) as Array<{ name?: string }>;
+		configuredToolNames = harnessTools.map((t) => t.name).filter((n): n is string => !!n);
+	}
+	return buildAllowedTools({
+		builtIns: cfg.builtInTools,
+		extraSelectors: cfg.toolSelectors,
+		configuredToolNames,
+	});
+}
+
+/**
+ * Records the effective per-invocation tool restriction in the output, so a
+ * workflow (or someone testing in the editor) can see what the agent was
+ * allowed to use. `builtInToolsAvailable` is corrected when the list leaves out
+ * every built-in tool; it otherwise describes the harness default.
+ */
+function describeAllowedTools(
+	output: IDataObject,
+	allowedTools: string[] | undefined,
+): IDataObject {
+	if (allowedTools === undefined) return output;
+	const allowsBuiltIns = allowedTools.some(
+		(s) => s === '*' || !s.startsWith('@') || s.startsWith('@builtin'),
+	);
+	const harness = output.harness as IDataObject | undefined;
+	return {
+		...output,
+		allowedTools,
+		...(harness ? { harness: { ...harness, builtInToolsAvailable: allowsBuiltIns } } : {}),
+	};
+}
+
+/**
+ * `systemPrompt` for Create/UpdateHarness. A blank prompt is omitted so the
+ * harness uses AgentCore's managed system prompt (node version 3). On update,
+ * omission keeps the stored prompt, so clearing a prompt that was set earlier
+ * does not restore the managed one; Force Recreate does.
+ */
+function systemPromptField(systemPrompt: string): IDataObject {
+	return systemPrompt.trim() ? { systemPrompt: [{ text: systemPrompt }] } : {};
+}
+
 interface InvokePayloadInput {
 	harnessArn: string;
 	runtimeSessionId: string;
@@ -1041,6 +1282,7 @@ interface InvokePayloadInput {
 	systemPrompt?: string;
 	tools?: ToolConfig[];
 	skills?: IDataObject[];
+	allowedTools?: string[];
 	actorId?: string;
 	qualifier?: string;
 	maxIterations?: number;
@@ -1060,6 +1302,9 @@ function buildInvokePayload(input: InvokePayloadInput): IDataObject {
 	if (input.systemPrompt) payload.systemPrompt = [{ text: input.systemPrompt }];
 	if (input.tools && input.tools.length > 0) payload.tools = input.tools;
 	if (input.skills && input.skills.length > 0) payload.skills = input.skills;
+	// An empty list is meaningful (no tools at all), so send it whenever defined;
+	// dropping it would silently mean "unrestricted".
+	if (input.allowedTools !== undefined) payload.allowedTools = input.allowedTools;
 	if (input.actorId) payload.actorId = input.actorId;
 	if (input.maxIterations !== undefined) payload.maxIterations = input.maxIterations;
 	if (input.maxTokens !== undefined) payload.maxTokens = input.maxTokens;

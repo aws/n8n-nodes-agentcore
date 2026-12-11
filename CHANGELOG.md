@@ -7,8 +7,123 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed (0.5.0)
+
+- **Changing the system prompt, model, tools, skills or limits no longer rebuilds
+  the harness.** These are InvokeHarness overrides in AgentCore ("reusable
+  configuration on the harness, overrides at invocation time"), so Run Agent now
+  sends them with every call, and editing them takes effect on the next run in
+  seconds instead of waiting about 4 minutes for an UpdateHarness. Only settings
+  that cannot be overridden per call (memory, network and filesystem, custom
+  container, truncation, lifecycle hooks) update the harness. Clearing one of the
+  per-call fields sends nothing, so the value stored on the harness applies;
+  UpdateHarness cannot clear the model, system prompt or limits either, so use
+  Force Recreate for a full reset (unchanged from 0.4.x). When the node manages a
+  named endpoint (Endpoint Name set), every change still updates the harness so the
+  published version captures it. Existing workflows are adopted without an update.
+  The output's `harness.model` and tool counts now report what the run used.
+  **This applies to node version 2 workflows too, and it means the configuration
+  stored on the harness goes stale:** after an edit, the AWS console, other callers,
+  and Invoke Existing without overrides still see the model, prompt and tools the
+  harness was created with (or last updated with). This node's own runs always use
+  the current values. Use Force Recreate to write the current configuration to the
+  harness.
+
+- **Every run from the editor updated the harness, which took about 4 minutes and
+  bumped its version each time.** n8n does not save workflow static data for manual
+  (editor) executions, so each editor run found the harness by name, did not know
+  its stored configuration, and forced an UpdateHarness. This has been in the node
+  since v0.1; it became painful once each harness update turned into a snapshot
+  build of several minutes. The node now keeps its state on the harness itself as
+  three tags (`n8n-nodes-agentcore:config-hash`, `n8n-nodes-agentcore:manages-hooks`,
+  `n8n-nodes-agentcore:tag-keys`), so an unchanged editor re-run makes no update, and
+  changing per-invocation settings (allowed tools, prompt, session) or tags returns
+  in seconds. Reading and writing these tags is best effort: without
+  `bedrock-agentcore:ListTagsForResource` / `TagResource` the node falls back to the
+  old behaviour of one update per editor run. Tag keys starting with
+  `n8n-nodes-agentcore:` are now reserved and rejected in the Tags field. Upgrading
+  is not write-free: the first run of an existing workflow after upgrading writes
+  these tags to its harness (two TagResource calls), and adopting a harness calls
+  ListTagsForResource, so grant `bedrock-agentcore:ListTagsForResource` and
+  `TagResource` on the harness. Both calls are best effort and never fail a run.
+
+- **Named endpoints were rebuilt on every run and could be invoked before they were
+  ready.** Each endpoint create or update runs its own snapshot build (about 4
+  minutes), and the node called UpdateHarnessEndpoint on every execution even when
+  nothing had changed, then invoked without waiting. The node now leaves an endpoint
+  that already matches alone, waits for READY after a create or update (and for an
+  endpoint a previous run left building), and reports `CREATE_FAILED` /
+  `UPDATE_FAILED` with the service reason. New endpoints get the node's Tags, since
+  endpoints do not inherit harness tags.
+- **Force Recreate failed when the harness had a named endpoint.** AgentCore will not
+  delete a harness that still has named endpoints, and the node ignored the delete
+  error, then hit a name conflict on create. Force Recreate now deletes the endpoint
+  the node manages (waiting for any build to finish, since a building endpoint cannot
+  be deleted), deletes the harness, waits until it is gone, and creates it again. If
+  the harness has named endpoints the node does not manage, Force Recreate stops and
+  names them instead of deleting someone else's endpoint. Verified against the live
+  service, including Force Recreate while the endpoint was rebuilding.
+- **Force Recreate failed with managed memory, the default.** The node kept the
+  managed memory store when it deleted the harness (so stored conversations are not
+  lost), but managed memory is named after the harness, so the rebuilt harness hit
+  "Memory with name ... already exists" and ended in `CREATE_FAILED`. AgentCore
+  ignores a managed memory ARN on create, so the store cannot be re-attached as
+  managed. Force Recreate now stops before deleting anything in that case and names
+  both ways out: turn on the new **Delete Managed Memory** option (the memory and
+  its contents are deleted with the harness, and the node waits until both are gone
+  before rebuilding), or keep the memory by switching Memory Mode to Bring Your Own
+  ARN with the memory ARN shown. With BYO or disabled memory there is no collision
+  and the memory is kept.
+- **AWS GovCloud (US-West)** is now in the Region list, and harness and execution
+  role ARNs in the `aws-us-gov` partition are accepted. Harness is available there
+  per the AgentCore Regions page; not tested against a GovCloud account.
+- **Allowed Built-in Tools now starts with every built-in ticked**, so adding the
+  option without changing it no longer removes all built-in tools. **MCP IAM Service**
+  defaults to `lambda`. **Max Tokens** help now describes it as a budget for the whole
+  invocation rather than "output tokens".
+- **Memory Strategies and Event Expiry could not be found with default memory.** Both
+  were shown only after Memory Mode was also added and set to Managed, although
+  Managed is the default, so a user relying on the default never saw them in Add
+  Option. They are now always available and apply to managed memory.
+  `test/ux.test.ts` now fails if any collection option is gated on a sibling option.
+
+### Changed
+
+- **New node placements use AgentCore's managed defaults** (node `typeVersion` 3).
+  Version 3 leaves a blank Model ID or System Prompt out of the request, so the harness
+  applies AgentCore's current recommended model and its managed, task-oriented system
+  prompt, both of which AWS improves over time. Earlier releases always filled in
+  Claude Sonnet 4.6 and the one-line prompt "You are a helpful AI assistant.", which
+  replaced those defaults. Existing workflows keep node version 2 and keep those
+  pinned defaults; set a Model ID or System Prompt to pin either one. Clearing a System Prompt
+  that was previously set does not restore the managed prompt on an existing harness
+  (UpdateHarness keeps the stored value); use Force Recreate.
+
 ### Fixed
 
+- **Gateway tools with OAuth outbound auth failed on every invocation** (#111). The
+  node sent `outboundAuth.oauth.oauthCredentialProvider.credentialProviderName`, but
+  `oauth` is an `OAuthCredentialProvider` with a required `providerArn` and required
+  `scopes`, so the service rejected the request with `providerArn must not be null`.
+  The Gateway tool now asks for the **OAuth Credential Provider ARN** and at least one
+  scope, and sends `{ oauth: { providerArn, scopes } }`. A provider ARN saved in the
+  old name field is still read; a saved name gets an error explaining that the ARN is
+  needed. Verified against the live service. Covered by `test/tools.test.ts`.
+- **OpenAI could be sent an invalid API Format.** The API Format option defaults to
+  Bedrock's `converse_stream`, which was passed through for OpenAI, where only
+  `responses` and `chat_completions` are valid. It is no longer sent for OpenAI, so
+  the service default (`responses`) applies. Covered by `test/model.test.ts`.
+- **API Base URL now works for OpenAI.** `openAiModelConfig.apiBase` routes a direct
+  OpenAI call through an OpenAI-compatible gateway or proxy. The field was labelled
+  "LiteLLM only" and dropped for OpenAI.
+- **Docs corrected against the current AgentCore harness documentation.** First-run
+  provisioning takes a few minutes (measured at about 4 minutes in us-west-2, with or
+  without managed memory), not ~30 seconds. Web search is a Gateway connector
+  attached as a Gateway tool, not a pending `agentcore_web_search` type. The Tool
+  Results help no longer says the tool-use message must be rebuilt, since the
+  harness resumes from session state. `examples/07` now checks `stopReason` before
+  running the inline function, because a lifecycle hook can deny a tool request that
+  already appeared in `toolUses`.
 - **`usage` and `latencyMs` reported only the last model call.** The harness emits one
   `metadata` event per model call, so a run that uses tools emits several, and each
   one overwrote the previous. A run with a single tool call reported 1,789 input / 12
@@ -42,6 +157,54 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `responseMode: lastNode`, matching the multi-agent template.
 
 ### Added
+
+- **Allowed Built-in Tools** (#112). Restricts the managed built-in tools (shell,
+  read, write, edit, todo_write, retrieve_context, subagent, web_fetch), which AWS
+  can extend and which add about 3,000 input tokens per model call. Tools
+  configured on the node always stay available: a restricted `allowedTools` list
+  disables every tool it does not name, and a plain name only matches built-ins,
+  so the node adds each configured tool as `@<tool name>` (verified live). Sent
+  per invocation in both modes and never written to the harness, so changing it
+  is instant. **Additional Tool Selectors** narrows an MCP server or Gateway to
+  some of its tools. Selecting no built-ins sends `[]`, which the service treats
+  as no built-in tools.
+- **Truncation** (#112): pin `none`, `sliding_window`, or
+  `summarization` (with ratio, preserved messages, and summary prompt) instead of
+  the managed default.
+- **Tags** (#112): set on harness creation (AgentCore copies them to the managed
+  runtime and memory) and kept in sync afterwards with TagResource /
+  UntagResource, without a harness update. Tags set outside n8n are not removed.
+- **IAM (SigV4) outbound auth for remote MCP servers** (#112):
+  `remoteMcp.outboundAuth.awsIam { service, region? }`, so the harness signs MCP
+  calls with its execution role.
+- **Prompt-cache usage** (#112): `usage.cacheReadInputTokens` and
+  `usage.cacheWriteInputTokens`, summed across model calls, when the model reports
+  them.
+
+- **Lifecycle hooks** (Provisioning Options). Up to 20 hooks at four points in the
+  agent loop (before invocation, before a tool call, after a tool call, after
+  invocation), each targeting a Lambda function (returns allow or deny), an SNS topic,
+  or an EventBridge bus (notifications). Lambda timeout (1 to 900 seconds) and failure
+  mode are configurable. Names, ARNs, and limits are validated before any AWS call.
+  On update the configured list replaces the harness hooks; clearing the field removes
+  only hooks the node set, so hooks configured outside n8n are kept. Verified against
+  the live service for all four events and all three target types, including each
+  documented Lambda deny behaviour.
+- **Lifecycle hook events in the output**: `hookEvents` lists each hook that fired
+  (`name`, `type`, and for Lambda hooks `decision` and `reason`), and
+  `stopReason: "hook_stopped"` is passed through when a hook stops the run. Useful
+  with harnesses whose hooks are configured outside n8n.
+- **Output shows what was applied** (#112): `allowedTools` (the effective list sent
+  with the invocation), `tags` (Run Agent), and `harness.truncation`.
+  `harness.builtInToolsAvailable` is `false` when the list leaves out every
+  built-in tool.
+
+Existing workflows are unaffected: the new fields are hashed only when set, so a
+workflow that does not use them keeps its configuration hash and issues no
+`UpdateHarness`. Covered by `test/harnessOptions.test.ts`, `test/tools.test.ts`,
+`test/stream.test.ts`, and the new node-level `test/node.test.ts`, which drives
+`execute()` against an in-memory AgentCore and checks which request each option
+lands on.
 
 - **The node now identifies itself on every AgentCore request.** Requests carry
   `User-Agent: n8n-nodes-agentcore` and the same value in `x-amz-user-agent`, so
