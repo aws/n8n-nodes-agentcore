@@ -61,10 +61,16 @@ Click **Test** → you should see **"Connection successful"**. Save.
 | System Prompt | `You are a helpful assistant. Keep answers to 2-3 sentences.` |
 | Prompt | `In one short paragraph, what is Amazon Bedrock AgentCore?` |
 
+You can also leave **Model ID** and **System Prompt** blank: new nodes then use
+AgentCore's current recommended model and its managed, task-oriented system
+prompt. A first run on a new Agent Name takes a few minutes while the harness is
+created.
+
 4. Click **Execute workflow** (or **Test step**).
 
-**First run takes ~30 seconds** — the node is creating the harness. Subsequent
-runs reuse it and return in a few seconds. That delay is expected, not a hang.
+**First run takes a few minutes** (about 4 in our testing) — the node is creating
+the harness. Subsequent runs reuse it and return in a few seconds. That delay is
+expected, not a hang.
 
 ## Step 4 — Read the output
 

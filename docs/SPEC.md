@@ -14,11 +14,11 @@
 
 `@aws/n8n-nodes-agentcore` is an n8n community node that integrates Amazon Bedrock AgentCore harness into n8n workflows. It lets workflow developers run production-grade AI agents — with cross-session memory, real cloud browser, real microVM code execution, multi-provider model choice, skills, and long-running sessions — without writing infrastructure code or agent code.
 
-The node auto-provisions a harness on first execution, reuses it on subsequent runs, and updates it when configuration drifts. AWS credentials are read from n8n’s encrypted credential vault per execution, never persisted. All risky execution (model inference, browser, code interpreter) happens inside AWS-managed isolated microVMs, not inside the n8n process.
+The node auto-provisions a harness on first execution, reuses it on subsequent runs, sends model, system prompt, tools, skills and limits as per-invocation overrides, and updates the harness only when a deploy-time setting (memory, environment, container, truncation, lifecycle hooks) changes. AWS credentials are read from n8n’s encrypted credential vault per execution, never persisted. All risky execution (model inference, browser, code interpreter) happens inside AWS-managed isolated microVMs, not inside the n8n process.
 
 ## 2. Goals and non-goals
 
-### In scope (v0.2 — current)
+### In scope (v0.5 — current)
 
 - One n8n node (`AgentCoreHarness`) with a single operation; the Harness ARN field selects between auto-provision and bring-your-own-ARN behavior
 - One credential type (`AgentCoreApi`) reusing n8n’s standard AWS credential pattern, extended with optional VPC network config
@@ -32,18 +32,20 @@ The node auto-provisions a harness on first execution, reuses it on subsequent r
 - Streaming response handling with structured output (text, tool-use trace incl. parsed inline-function input, usage, latency) plus a provisioning summary (memory ARN, model, version)
 - Auto-provisioned harness lifecycle with workflow-static-data caching, AWS-as-source-of-truth on cache miss
 - BYO-ARN escape hatch for harnesses created outside n8n
-- Importable example workflows (8) covering the major features
+- Importable example workflows covering the major features
+- **0.5.0:** managed defaults for new placements (node version 3), allowed built-in tools (per invocation, configured tools always kept), lifecycle hooks (Lambda / SNS / EventBridge), truncation, tags kept in sync, remote MCP IAM auth, prompt-cache usage, hook events in the output, endpoint build waits, Force Recreate with named endpoints, GovCloud (US-West)
 
 ### Delivered in v0.1
 
 - Single operation (auto-provision or BYO-ARN), MCP/Browser/Code Interpreter/Gateway tools, streaming, sessions, BYO Memory ARN
 
-### Out of scope for v0.2, deferred to later versions
+### Out of scope, deferred to later versions
 
 - Shell `ExecuteCommand` / `InvokeAgentRuntimeCommand` (root shell in the microVM, not scoped by `allowedTools`) — deliberately not exposed for security
 - One-click CloudFormation execution-role provisioning
 - Custom Browser / Code Interpreter resource ARNs (built-in only today)
 - Export to Code (Strands), Step Functions integration, Trigger node, Evaluations integration
+- AgentCore connections (preview; no documented API field yet), harness environment variables, inbound JWT authorizer configuration, BYO memory retrieval tuning
 
 ### Explicit non-goals
 
@@ -115,9 +117,9 @@ A single operation. The **Harness ARN** field is the mode discriminator: blank �
 |Harness ARN         |string    |no            |always    |Blank = Run Agent (auto-provision). Populated = invoke this harness directly.                                  |
 |Agent Name          |string    |yes (run mode)|ARN blank |Logical name. Letters, numbers, underscores, max 40 chars. Cache key — one name = one harness.                 |
 |Model Provider      |options   |no            |always    |Bedrock / OpenAI / Gemini / LiteLLM. Selects the model union member. Switchable per invocation.                |
-|Model ID            |string    |no            |always    |Provider-specific model ID. Run mode: defaults to Claude Sonnet 4.6 on Bedrock if blank. Invoke mode: override.|
+|Model ID            |string    |no            |always    |Provider-specific model ID. Run mode, node version 3: blank uses the AgentCore recommended model (managed default). Node version 2: blank defaults to Claude Sonnet 4.6. Invoke mode: override.|
 |Model Options       |collection|no            |always    |API Key ARN, API Base URL, API Format, temperature, topP/K, model max tokens, additionalParams (JSON).         |
-|System Prompt       |string    |no            |always    |Agent instructions. Run mode: defaults if blank. Invoke mode: override if set.                                 |
+|System Prompt       |string    |no            |always    |Agent instructions. Run mode, node version 3: blank uses the AgentCore managed system prompt. Node version 2: blank uses a one-line generic prompt. Invoke mode: override if set.|
 |Prompt              |string    |no            |always    |User message (n8n expressions supported). Optional only when sending Tool Results back.                        |
 |Add Tools           |boolean   |no            |always    |Toggle that reveals the Tools section (hidden until enabled).                                                  |
 |Tools               |collection|no            |Add Tools |Browser, Code Interpreter, Gateway (+OAuth), remote MCP, inline functions. Revealed by the Add Tools toggle. Invoke mode: override.|
@@ -125,22 +127,28 @@ A single operation. The **Harness ARN** field is the mode discriminator: blank �
 |Skills              |collection|no            |Add Skills|AWS catalog (globs) / Git / S3 / filesystem path. Revealed by the Add Skills toggle. Run mode: baked in. Invoke mode: appended (invoke wins).|
 |Session ID          |string    |no            |always    |For multi-turn continuity. Auto-generated (random UUID) when blank; stable value continues a conversation.     |
 |Authentication      |options   |no            |always    |AWS SigV4 (default) or OAuth Bearer Token. OAuth reads the Bearer token from the credential and invokes via n8n's HTTP request helper.|
-|Additional Options  |collection|no            |always    |Actor ID, Endpoint (Qualifier), Max Iterations, Max Tokens, Timeout, Runtime User ID. Invoke mode: overrides.  |
+|Additional Options  |collection|no            |always    |Actor ID, Additional Tool Selectors, Allowed Built-in Tools, Endpoint (Qualifier), Max Iterations, Max Tokens (budget for the whole invocation), Timeout, Runtime User ID. Allowed tools are sent on every invocation in both modes and never written to the harness; configured tools are added as `@<name>`. Invoke mode: overrides.|
 |Tool Results        |collection|no            |always    |Inline-function round-trip: Tool Use ID, name, input, result content, status — replays assistant+user turn.    |
-|Provisioning Options|collection|no            |ARN blank |Memory Mode/Strategies/Expiry, Memory ARN (BYO), Container URI, Filesystem Mounts, List Versions, Endpoint Name/Target Version/Description, Force Recreate — lifecycle-only, hidden in invoke mode.|
+|Provisioning Options|collection|no            |ARN blank |Memory Mode/Strategies/Expiry, Memory ARN (BYO), Container URI, Delete Managed Memory, Filesystem Mounts, Lifecycle Hooks, List Versions, Endpoint Name/Target Version/Description, Tags (JSON), Truncation, Force Recreate — lifecycle-only, hidden in invoke mode.|
 
 **Mode resolution:** at execution the node reads Harness ARN. If non-empty (after trim) it validates the ARN and calls `InvokeHarness` directly, applying any filled config field as a per-invocation override. If empty it runs the auto-provision lifecycle below.
 
 **Run Agent lifecycle (ARN blank):**
 
-1. Compute config hash from current field values (model union, system prompt, tools, skills, memory, environment, container, limits)
+1. Compute the config hash. By default it covers only the deploy-time settings (memory, environment, container, truncation, lifecycle hooks); model, system prompt, tools, skills and limits are sent on every InvokeHarness instead (a cleared field sends nothing, so the stored value applies; UpdateHarness cannot clear model, system prompt or limits), per AgentCore's "reusable configuration on the harness, overrides at invocation time" model. With a node-managed endpoint (Endpoint Name set) the full hash over every field is used, so each change reaches a published version. A record holding the full hash (0.4.x, or endpoint mode) is adopted without an update when it matches
 2. Look up existing harness in workflow static data
 3. If absent, query AWS via `ListHarnesses` to find one matching the agent name (handles workflow imports, n8n restarts, lost local state)
-4. If found: reuse if config hash matches; `UpdateHarness` if hash differs (each update mints a new immutable harness version)
-5. If not found: `CreateHarness`, poll `GetHarness` until READY (~30s)
-6. Optionally manage versions/endpoints (list versions, create/pin a named endpoint)
-7. `GetHarness` to summarize what was provisioned (memory ARN, model, version) for the output
-8. `InvokeHarness` (SigV4 path) or Bearer path, both via `this.helpers.httpRequest`, streaming, accumulate response
+4. If found in AWS, read the node's state tags (`ListTagsForResource`: `n8n-nodes-agentcore:config-hash`, `:manages-hooks`, `:tag-keys`) to recover what static data would have held. n8n does not persist static data for manual (editor) executions, so without this every editor run forced an update. Missing or unreadable tags fall back to one `UpdateHarness`
+5. Reuse if config hash matches; `UpdateHarness` if hash differs (each update mints a new immutable harness version, about 4 minutes)
+6. If not found: `CreateHarness`, poll `GetHarness` until READY (a few minutes; measured about 4 minutes in us-west-2, November 2026)
+7. Apply tag changes with `TagResource` / `UntagResource` (only tags the node applied are ever removed), then write the state tags after any create, update or tag change. The tag-key list is base64url-encoded because tag values cannot contain commas
+8. Optionally manage versions/endpoints (list versions, create/pin a named endpoint). An endpoint that already matches is left alone; after a create or update the node polls `GetHarnessEndpoint` until `READY`, since each endpoint build takes about 4 minutes
+9. `GetHarness` to summarize what was provisioned (memory ARN, model, version, truncation) for the output
+10. `InvokeHarness` (SigV4 path) or Bearer path, both via `this.helpers.httpRequest`, streaming, accumulate response, with `allowedTools` when a restriction is set
+
+**Force Recreate:** if the harness has managed memory and the workflow still uses managed memory, stop before deleting anything unless **Delete Managed Memory** is on (managed memory is named after the harness and cannot be re-attached as managed, so a kept store blocks the rebuild). Then delete the node-managed endpoint (after any build finishes), refuse if other named endpoints exist, delete the harness (and its managed memory when opted in), poll until both are gone, and create it again. With BYO or disabled memory the store is kept.
+
+**Lifecycle hooks:** sent on Create/UpdateHarness only (not an InvokeHarness override). The configured list replaces the stored hooks; clearing the field sends `hooks: []` only when the node set hooks earlier, so hooks configured outside n8n are kept.
 
 ### Credential — `AgentCoreApi`
 
@@ -149,7 +157,7 @@ A single operation. The **Harness ARN** field is the mode discriminator: blank �
 |Access Key ID         |yes     |IAM caller principal with the harness caller actions attached|
 |Secret Access Key     |yes     |Stored encrypted in n8n credential vault                    |
 |Session Token         |no      |For STS temporary credentials                               |
-|Region                |yes     |AgentCore-supported AWS region                              |
+|Region                |yes     |A Region where AgentCore harness is available, including AWS GovCloud (US-West) (`aws-us-gov` partition)|
 |Execution Role ARN    |yes     |The role AgentCore assumes at runtime — non-secret          |
 |Network Mode          |no      |Public (default) or VPC — applies to auto-provisioned harnesses|
 |VPC Subnet IDs        |no (VPC)|Comma-separated; VPC mode only                              |
@@ -173,14 +181,20 @@ A single operation. The **Harness ARN** field is the mode discriminator: blank �
     "memory": { "mode": "managed", "arn": "arn:aws:...:memory/harness_...", "strategies": ["SEMANTIC","SUMMARIZATION"], "eventExpiryDuration": 30 },
     "model": { "provider": "bedrock", "modelId": "global.anthropic.claude-sonnet-4-6", "apiFormat": "converse_stream" },
     "networkMode": "PUBLIC",
+    "configuredToolCount": 1,
     "toolCount": 1,
-    "skillCount": 0
+    "builtInToolsAvailable": true,
+    "skillCount": 0,
+    "truncation": { "strategy": "sliding_window", "config": { "slidingWindow": { "messagesCount": 20 } } }
   },
   "response": "Final accumulated text from the agent",
   "stopReason": "end_turn",
   "toolUses": [{ "name": "browser", "toolUseId": "...", "input": {} }],
-  "usage": { "inputTokens": 234, "outputTokens": 567 },
-  "latencyMs": 4123
+  "usage": { "inputTokens": 4, "outputTokens": 567, "cacheReadInputTokens": 4630, "cacheWriteInputTokens": 120 },
+  "latencyMs": 4123,
+  "allowedTools": ["read", "@browser"],
+  "hookEvents": [{ "hookEventId": "...", "name": "tool_policy", "type": "before_tool_call", "decision": "allow" }],
+  "tags": { "team": "support" }
 }
 ```
 
@@ -188,7 +202,14 @@ A single operation. The **Harness ARN** field is the mode discriminator: blank �
 `provided` (stable Session ID → continues). `harness` is a best-effort summary
 read back via `GetHarness`; `versions` / `endpoint` / `endpoints` also appear when
 those provisioning actions are enabled. In `invokeExisting` mode the output omits
-the run-only fields (agentName, harnessId) but still includes `harness`.
+the run-only fields (agentName, harnessId, tags) but still includes `harness`.
+
+`usage` is summed across every model call in the run; the cache fields appear when
+the model reports prompt caching, and `inputTokens` then counts only the uncached
+part. `allowedTools` appears only when a restriction was sent; `hookEvents` only
+when a lifecycle hook fired (decision and reason are present for Lambda hooks);
+`tags` only in Run Agent mode when tags are set. `stopReason` passes through every
+service value, including `hook_stopped` and `guardrail_intervened`.
 
 ## 7. Session ID handling
 
@@ -220,7 +241,7 @@ Grant only the statements for features actually used.
 
 Attached to the IAM user/role whose access key/secret are stored in the n8n credential.
 
-Base actions: `bedrock-agentcore:` CreateHarness, GetHarness, UpdateHarness, ListHarnesses, DeleteHarness, InvokeHarness, plus the paired runtime actions (CreateAgentRuntime, UpdateAgentRuntime, DeleteAgentRuntime, InvokeAgentRuntime) — harness APIs authorize against both the harness resource and the underlying AgentCore Runtime resource. v0.2 adds, per the callers table: `CreateMemory`/`UpdateMemory`/`DeleteMemory` (managed memory is the default), `ListHarnessVersions`, the `*HarnessEndpoint` actions, and the paired `*AgentRuntimeEndpoint` actions. All actions except ListHarnesses are scoped to `arn:aws:bedrock-agentcore:<region>:<account>:harness/*` (Runtime/Memory companions use `…:<account>:*` since those ARNs are service-generated); ListHarnesses requires `Resource: "*"`.
+Base actions: `bedrock-agentcore:` CreateHarness, GetHarness, UpdateHarness, ListHarnesses, DeleteHarness, InvokeHarness, plus the paired runtime actions (CreateAgentRuntime, UpdateAgentRuntime, DeleteAgentRuntime, InvokeAgentRuntime) — harness APIs authorize against both the harness resource and the underlying AgentCore Runtime resource. v0.2 adds, per the callers table: `CreateMemory`/`UpdateMemory`/`DeleteMemory` (managed memory is the default), `ListHarnessVersions`, the `*HarnessEndpoint` actions, and the paired `*AgentRuntimeEndpoint` actions. 0.5.0 adds `TagResource`/`UntagResource` and `ListTagsForResource` (node state tags, plus Tags when used; best effort, without them editor runs update the harness once each) and `DeleteHarnessEndpoint` (Force Recreate on a harness with the node-managed endpoint). All actions except ListHarnesses are scoped to `arn:aws:bedrock-agentcore:<region>:<account>:harness/*` (Runtime/Memory companions use `…:<account>:*` since those ARNs are service-generated); ListHarnesses requires `Resource: "*"`.
 
 `iam:PassRole` is not required by the harness API itself: the execution role ARN is passed to CreateHarness as a parameter and assumed by the AgentCore service, not passed by the caller. Note that CreateHarness provisions several underlying resources (AgentCore Runtime, runtime endpoint, memory store, workload identity) and IAM authorizes each against its own resource type, so a first run in a fresh account may surface additional caller grants — `iam:PassRole` on the execution role, `CreateAgentRuntime`, `CreateAgentRuntimeEndpoint`, `iam:CreateServiceLinkedRole`, and `CreateWorkloadIdentity` have all been reported. The AWS harness security guide is the source of truth.
 
@@ -241,6 +262,9 @@ v0.2 optional add-ons, each scoped to the specific resource and added only when 
 - **S3 skills / S3 Files** — `s3:GetObject`/`s3:ListBucket` on the bucket; private Git skills use an API key credential provider
 - **Custom container** — `ecr:GetDownloadUrlForLayer`/`ecr:BatchGetImage` scoped to the repo ARN, plus `ecr:GetAuthorizationToken` on `*` (the only action that can't be resource-scoped)
 - **EFS mount** — `elasticfilesystem:ClientMount`/`ClientWrite` scoped to the access-point ARN (`ClientRootAccess` deliberately omitted) *(addition — EFS mounts are GA but not in the canned sample)*
+- **Lifecycle hooks (0.5.0)** — `lambda:InvokeFunction` on each Lambda target, `sns:Publish` on each topic (plus `kms:GenerateDataKey`/`kms:Decrypt` scoped by `kms:ViaService` for an encrypted topic), `events:PutEvents` on each event bus
+- **Amazon Bedrock Guardrails** — `bedrock:ApplyGuardrail` on the guardrail ARN
+- **Remote MCP with IAM auth (0.5.0)** — permission to call the endpoint, for example `lambda:InvokeFunctionUrl`
 
 Because the node auto-provisions resources whose names it can't know in advance (managed-memory id, harness suffix), the documented defaults use resource-type wildcards within the account+region (`memory/*`, `gateway/*`, `harness_*`) rather than `Resource: "*"`; the README directs users to tighten these to exact ARNs for production.
 
@@ -307,7 +331,7 @@ AWS setup runbook are maintained by the team outside the published package.
 1. Create credential, save successfully (Test → "Connection successful")
 2. Blank Harness ARN — completes, returns response, harness `READY`, output shows `harness.memory.mode: managed`
 3. Re-run same workflow — fast reuse, same harness ID
-4. Modify system prompt/model/tools — `UpdateHarness`, new version, response reflects update
+4. Modify system prompt/model/tools — no `UpdateHarness`, same `harness.version`, response reflects the change on the next run (sent per invocation); a truncation change does run `UpdateHarness` and increments the version
 5. Multi-turn with a stable session ID — second turn recalls the first (`sessionSource: provided`, higher inputTokens)
 6. Tools: MCP, Code Interpreter, Browser — agent uses the tool
 7. Multi-provider: OpenAI/Gemini/LiteLLM, and a mid-session provider switch
@@ -316,7 +340,12 @@ AWS setup runbook are maintained by the team outside the published package.
 10. Versions + named endpoint pin; invoke by qualifier
 11. OAuth Bearer invoke success; SigV4 against an OAuth-only harness fails (401)
 12. Populated Harness ARN — invokes without auto-provision; filled fields are per-invocation overrides
-13. Force Recreate — deletes and recreates (managed memory disassociated, not deleted)
+13. Force Recreate — with managed memory and Delete Managed Memory off it refuses and deletes nothing; with it on, harness and memory are deleted and rebuilt; with BYO memory the store is kept; with the node-managed endpoint present it is deleted and re-created; with a foreign endpoint present Force Recreate refuses
+14. Allowed Built-in Tools — with only Read Files allowed the configured Code Interpreter is still used and shell is not; changing the selection returns in seconds (no UpdateHarness)
+15. Lifecycle hooks — a Lambda deny on before_invocation and after_tool_call ends with `hook_stopped`; on before_tool_call the call is skipped and the agent continues; SNS / EventBridge targets receive events; `hookEvents` appear in the output
+16. Truncation and Tags — visible on GetHarness / ListTagsForResource; a tag change issues TagResource/UntagResource only
+17. Node version 3 with blank Model ID and System Prompt — GetHarness shows the AgentCore recommended model and managed system prompt
+18. Named endpoint — first run waits for `READY`, invoke by qualifier succeeds, an unchanged rerun makes no endpoint call
 
 ### Automated tests
 
@@ -325,8 +354,12 @@ Unit tests live in `test/` and run with vitest — pure and offline (mocked
 with no AWS credentials or network. The inline SigV4 signer (`helpers/sigv4.ts`),
 the inline event-stream decoder (`helpers/eventstream.ts`), and the config
 builders are directly covered; the signer and decoder are checked for parity
-against the `@aws-sdk/*` / `@smithy/*` devDependencies. CI integration tests
-against real AgentCore remain planned.
+against the `@aws-sdk/*` / `@smithy/*` devDependencies. `test/node.test.ts`
+drives the node's `execute()` against an in-memory AgentCore to pin which request
+each option lands on, including that a 0.4.5-era workflow makes no mutating
+calls; `test/examples.test.ts` runs every example and template through the
+builders so a field rename cannot break an importable workflow. CI integration
+tests against real AgentCore remain planned.
 
 ## 13. Versioning and compatibility
 
@@ -338,11 +371,19 @@ Memory ARN is still honored as BYO; set Disabled for the old no-memory behavior)
 Force Recreate disassociates rather than deletes managed memory; the run-mode
 default model is Claude Sonnet 4.6.
 
+v0.5 is additive over v0.4. It adds node `typeVersion` 3 as the default for new
+placements; version 3 differs from version 2 only in Run Agent defaults (a blank
+Model ID or System Prompt is omitted so the AgentCore managed defaults apply).
+Existing placements keep version 2 and their behaviour, and their configuration
+hashes are pinned by test, so upgrading causes no UpdateHarness. The one
+behaviour change for existing workflows: OpenAI **API Base URL**, previously
+ignored, is now sent.
+
 ## 14. Open questions
 
 - **Resource-ARN tightening for production** — the documented IAM defaults use resource-type wildcards (`memory/*`, `gateway/*`, `harness_*`) because the node auto-provisions resources with service-generated names. Production deployments should tighten to exact ARNs; AppSec to confirm the published default is acceptable.
 - **Session-continuity default** — blank Session ID currently generates a random UUID (new conversation each run), matching the raw service contract. Whether to make persistence the default (deterministic per-node/per-actor id) is an open UX decision; v0.2 ships the visible `sessionSource` flag + docs as the safe interim step.
-- **Harness lifecycle cost optimization** — `ListHarnesses` on every static-data cache miss may be slow for accounts with many harnesses; manual runs also re-version on each execution since static data isn't persisted. Fast-follow.
+- **Harness lifecycle cost optimization** — `ListHarnesses` on every static-data cache miss may be slow for accounts with many harnesses; manual runs re-versioning on each execution was fixed in 0.5.0 with node state tags. Fast-follow for the ListHarnesses cost.
 - **`ExecuteCommand` (shell)** — intentionally deferred (root shell, not scoped by `allowedTools`).
 
 ## 15. Glossary
@@ -373,3 +414,4 @@ default model is Claude Sonnet 4.6.
 |0.1.0  |TBD (pre-release)|Initial release: single operation (auto-provision or bring-your-own-ARN), MCP/Browser/Code Interpreter/Gateway tools|
 |0.2.0  |TBD (pre-release)|Multi-provider models, managed memory, VPC, custom containers, filesystem mounts, skills, inline functions, OAuth Bearer invoke, versions & endpoints.|
 |0.3.x  |2026             |Runtime became SDK-free / zero-dependency: AWS calls go through n8n's `this.helpers.httpRequest` with an inline SigV4 signer (`helpers/sigv4.ts`) and inline event-stream decoder (`helpers/eventstream.ts`); `@aws-sdk/*` and `@smithy/*` are now devDependencies only (^3.1075.0). OAuth Bearer token moved from a node field to an optional field on the `AgentCoreApi` credential. License is MIT.|
+|0.5.0  |TBD              |Node version 3 managed defaults, allowed built-in tools, lifecycle hooks, truncation, tags, remote MCP IAM auth, cache usage, hook events in output, endpoint build waits, Force Recreate with endpoints, GovCloud (US-West), Gateway OAuth and OpenAI fixes.|

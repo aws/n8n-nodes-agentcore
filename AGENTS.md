@@ -39,16 +39,17 @@ authoritative for the conventions below.
 │           ├── model.ts                      # buildModelConfig() multi-provider union
 │           ├── memory.ts                     # buildMemoryConfig()/Update() managed/BYO/disabled
 │           ├── environment.ts                # VPC network + filesystem mounts + container artifact
+│           ├── harnessOptions.ts             # allowed tools, truncation, tags, lifecycle hooks
 │           ├── skills.ts                     # buildSkillsArray() aws/git/s3/path
-│           ├── versioning.ts                 # list versions, upsert named endpoint
+│           ├── versioning.ts                 # list versions, upsert named endpoint (waits for READY), Force Recreate deletion
 │           ├── oauth.ts                       # raw-HTTPS Bearer invoke + event-stream decode
 │           ├── stream.ts                     # InvokeHarness streaming consumer (+ tool-use input)
-│           └── tools.ts                      # buildToolsArray() + configHash() for drift detection
+│           └── tools.ts                      # buildToolsArray() + configHash() / deployConfigHash() for drift detection
 ├── docs/
 │   ├── QUICKSTART.md                 # Install to first agent reply in ~5 minutes
 │   ├── SPEC.md                       # The canonical spec - source of truth for v0.x scope
 │   └── iam-trust-policy.json         # Execution-role trust policy template (the only IAM policy shipped; permission policies live in the AWS harness security guide, linked from README)
-├── examples/                         # Importable workflows: 01-08 are single-feature, 09 verifies the memory guarantees
+├── examples/                         # Importable workflows: 01-08 are single-feature, 09 verifies the memory guarantees, 10 shows allowed tools, truncation, and tags, 11 shows lifecycle hooks
 │   ├── 01-mcp-research-agent.json
 │   ├── 02-code-interpreter.json
 │   ├── 03-multiturn-support.json
@@ -58,6 +59,8 @@ authoritative for the conventions below.
 │   ├── 07-inline-function-roundtrip.json
 │   ├── 08-vpc-filesystem.json
 │   ├── 09-memory-isolation-test.json
+│   ├── 10-governed-agent.json
+│   ├── 11-refund-desk-lifecycle-hooks.json
 │   └── templates/                    # End-to-end workflows that pair the node with other n8n nodes; these are what get published to n8n's template library, so they follow n8n's sticky-note and naming guidelines
 │       ├── calculate-campaign-statistics-from-a-webhook.json
 │       ├── remember-each-customer-across-chat-sessions.json
@@ -74,8 +77,10 @@ The node exposes one resource (`AgentCoreHarness`) with two operations:
 
 1. **Run Agent** (`run`) - auto-provisions a Harness on first execution
    keyed by the user-supplied **Agent Name**, reuses it on subsequent runs,
-   and calls `UpdateHarness` when the configuration hash drifts. This is
-   the primary path.
+   sends model, system prompt, tools, skills and limits as per-invocation
+   overrides, and calls `UpdateHarness` only when a deploy-time setting
+   (memory, environment, container, truncation, hooks) changes. This is the
+   primary path.
 2. **Invoke Existing Harness** (`invokeExisting`) - BYO ARN. For Harnesses
    created via the AgentCore CLI, console, CloudFormation, or Terraform.
 
@@ -106,6 +111,14 @@ event-stream decoder (`helpers/eventstream.ts`), and the config builders are
 directly unit-tested; keep them covered when changing behavior. vitest is a
 **dev dependency only** — it must never move to `dependencies`, since verified
 community nodes ship with zero runtime dependencies.
+
+`test/node.test.ts` drives the node's real `execute()` against an in-memory
+AgentCore (`FakeAgentCore`) and asserts which AWS request each option lands on.
+Add a case there for any change to create/update/invoke wiring, including that an
+unchanged workflow makes no mutating calls. `test/examples.test.ts` runs every
+workflow in `examples/` and `examples/templates/` through the builders and fails on
+parameters the node no longer defines, so renaming a field means updating the
+examples in the same change.
 
 Local testing against a real n8n is done via `npm link` into
 `~/.n8n/custom/`. See `README.md` "Local development" for the full flow.
@@ -150,11 +163,15 @@ These come directly from `docs/SPEC.md` §9 and are checked in
 
 ## n8n conventions specific to this repo
 
-- The node version (`description.version`) is `2`. Bump it only on a
-  **breaking change to the node's UI fields**, never on logic-only changes.
-  Version bumps strand existing workflows on the old version - only the
-  next version's typeVersion-aware fields apply to new placements. Any
-  workflow JSON in `examples/` must carry `"typeVersion": 2` to match.
+- The node versions (`description.version`) are `[2, 3]`, with
+  `defaultVersion: 3`. Version 3 (0.5.0) differs only in Run Agent defaults: a
+  blank Model ID or System Prompt is omitted so AgentCore's managed defaults
+  apply, where version 2 fills in Claude Sonnet 4.6 and a one-line prompt.
+  Bump the version only on a **breaking change to the node's UI fields or a
+  change of default behaviour**, never on logic-only changes; existing
+  placements keep their version, so the old behaviour must keep working.
+  Workflow JSON in `examples/` may carry `"typeVersion": 2` or `3`; new
+  examples should use `3`.
 - The package.json `n8n` field points to compiled JS paths under `dist/`.
   Adding a new node or credential requires updating that field.
 - The icon (`agentcore.svg`) must be referenced as `file:agentcore.svg`
@@ -204,7 +221,8 @@ The roadmap from `docs/SPEC.md`:
 |---------|-------------------------------------------------------------|
 | v0.1    | Run Agent, Invoke Existing, MCP/Browser/CodeInterp/Gateway tools |
 | v0.2    | Multi-provider models, managed memory, VPC, custom containers, filesystem mounts, skills, inline functions, versions & endpoints |
-| v0.4    | OAuth Bearer Token on the credential, Add Tools / Add Skills toggles, AWS calls through n8n's HTTP helper, node `typeVersion` 2 (current) |
+| v0.4    | OAuth Bearer Token on the credential, Add Tools / Add Skills toggles, AWS calls through n8n's HTTP helper, node `typeVersion` 2 |
+| v0.5    | Allowed built-in tools, truncation, tags, lifecycle hooks, remote MCP IAM auth, cache usage, managed defaults in node `typeVersion` 3 (current) |
 | later   | ExecuteCommand (shell) with Bearer, custom Browser / Code Interpreter resource ARNs, CloudFormation quick-create for the execution role, Export to Code, Step Functions |
 
 Anything outside that list is "open question" - discuss before
