@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-11
+
 ### Fixed (0.5.0)
 
 - **Changing the system prompt, model, tools, skills or limits no longer rebuilds
