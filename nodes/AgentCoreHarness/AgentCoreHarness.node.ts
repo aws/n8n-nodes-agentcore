@@ -119,7 +119,7 @@ export class AgentCoreHarness implements INodeType {
 	description: INodeTypeDescription = {
 		displayName: 'Amazon Bedrock AgentCore',
 		name: 'agentCoreHarness',
-		icon: 'file:agentcore.svg',
+		icon: { light: 'file:agentcore.svg', dark: 'file:agentcore.dark.svg' },
 		group: ['transform'],
 		version: [2, 3],
 		defaultVersion: 3,

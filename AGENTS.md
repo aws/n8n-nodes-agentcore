@@ -30,7 +30,8 @@ authoritative for the conventions below.
 │   └── AgentCoreHarness/
 │       ├── AgentCoreHarness.node.ts          # Node entrypoint: describes UI, implements execute()
 │       ├── AgentCoreHarness.node.json        # n8n codex metadata (categories, docs URLs)
-│       ├── agentcore.svg                     # Node icon (copied to dist/ by gulp)
+│       ├── agentcore.svg                     # Node icon, light theme (copied to dist/ by gulp)
+│       ├── agentcore.dark.svg                # Node icon, dark theme
 │       ├── descriptions/
 │       │   ├── Common.ts                     # Shared `toolsField` (fixedCollection for all 6 tool types)
 │       │   └── HarnessFields.ts              # Full single-operation field set (model, memory, skills, auth, provisioning)
@@ -115,7 +116,7 @@ community nodes ship with zero runtime dependencies.
 `test/node.test.ts` drives the node's real `execute()` against an in-memory
 AgentCore (`FakeAgentCore`) and asserts which AWS request each option lands on.
 Add a case there for any change to create/update/invoke wiring, including that an
-unchanged workflow makes no mutating calls. `test/examples.test.ts` runs every
+unchanged workflow makes no mutating calls once its state tags are recorded. `test/examples.test.ts` runs every
 workflow in `examples/` and `examples/templates/` through the builders and fails on
 parameters the node no longer defines, so renaming a field means updating the
 examples in the same change.
@@ -174,8 +175,11 @@ These come directly from `docs/SPEC.md` §9 and are checked in
   examples should use `3`.
 - The package.json `n8n` field points to compiled JS paths under `dist/`.
   Adding a new node or credential requires updating that field.
-- The icon (`agentcore.svg`) must be referenced as `file:agentcore.svg`
-  in the node description; gulp copies it next to the compiled JS.
+- Icons use n8n's themed form, `{ light: 'file:agentcore.svg', dark:
+  'file:agentcore.dark.svg' }`, on both the node and the credential (n8n's
+  verification review asks for it). Gulp copies every SVG next to the compiled JS.
+- The codex `nodeVersion` in `AgentCoreHarness.node.json` must match the node's
+  `defaultVersion` (currently `"3.0"`). Update both together on a version bump.
 - The codex metadata in `AgentCoreHarness.node.json` controls how the
   node surfaces in the n8n node-palette search and the
   Development/Utility category filters.
