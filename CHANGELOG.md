@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **n8n verification review.** The codex `nodeVersion` now matches the node version
+  (`3.0`), and the node and credential icons use the themed `{ light, dark }` form
+  (`agentcore.svg` / `agentcore.dark.svg`). The dark variant keeps the same artwork:
+  the white glyph on the AWS teal tile reads on both backgrounds.
+
 ## [0.5.0] - 2026-12-11
 
 ### Fixed (0.5.0)

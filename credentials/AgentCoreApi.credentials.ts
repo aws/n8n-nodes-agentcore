@@ -17,7 +17,7 @@ export class AgentCoreApi implements ICredentialType {
 
 	displayName = 'Amazon Bedrock AgentCore API';
 
-	icon = 'file:agentcore.svg' as const;
+	icon = { light: 'file:agentcore.svg', dark: 'file:agentcore.dark.svg' } as const;
 
 	// eslint-disable-next-line n8n-nodes-base/cred-class-field-documentation-url-miscased
 	documentationUrl = 'https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/harness.html';
