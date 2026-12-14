@@ -310,8 +310,8 @@ TypeScript, eslint with `eslint-plugin-n8n-nodes-base`, prettier, gulp (for icon
 ## 11. Build & publish
 
 - Source: TypeScript compiled to ES2019 CommonJS via `tsc -p tsconfig.build.json`
-- Icons: SVG copied via gulp into `dist/`
-- Output: `dist/` directory containing JS, type definitions, and icon
+- Icons: light and dark SVGs (`{ light, dark }` themed form) copied via gulp into `dist/`
+- Output: `dist/` directory containing JS, type definitions, and icons
 - npm package metadata in `package.json` `n8n` field points to compiled paths
 - Distribution: published to public npm as `@aws/n8n-nodes-agentcore` (scoped, public access); n8n’s GUI installer downloads via npm
 - Provenance: GitHub Actions OIDC trusted publishing with automatic npm provenance attestation
@@ -356,8 +356,8 @@ the inline event-stream decoder (`helpers/eventstream.ts`), and the config
 builders are directly covered; the signer and decoder are checked for parity
 against the `@aws-sdk/*` / `@smithy/*` devDependencies. `test/node.test.ts`
 drives the node's `execute()` against an in-memory AgentCore to pin which request
-each option lands on, including that a 0.4.5-era workflow makes no mutating
-calls; `test/examples.test.ts` runs every example and template through the
+each option lands on, including that a 0.4.5-era workflow makes no UpdateHarness
+(its first run only records the node state tags); `test/examples.test.ts` runs every example and template through the
 builders so a field rename cannot break an importable workflow. CI integration
 tests against real AgentCore remain planned.
 

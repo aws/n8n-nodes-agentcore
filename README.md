@@ -549,7 +549,7 @@ npm run build
 npm test
 ```
 
-`npm run build` compiles TypeScript to `dist/` and copies the SVG icon. `npm
+`npm run build` compiles TypeScript to `dist/` and copies the light and dark SVG icons. `npm
 test` runs the unit suite (vitest); it is offline and needs no AWS credentials.
 
 ### Step 3 — Link into a local n8n instance
