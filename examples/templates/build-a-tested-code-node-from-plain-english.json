@@ -7,18 +7,18 @@
       "type": "n8n-nodes-base.stickyNote",
       "typeVersion": 1,
       "position": [
-        -80,
-        -360
+        272,
+        -400
       ],
       "parameters": {
-        "width": 760,
-        "height": 800,
-        "content": "## Build a tested n8n Code node from plain English with Amazon Bedrock AgentCore\n\nDescribe the transformation you need and paste a few sample items. You get JavaScript that has already run, plus the results of tests written by a second agent, ready to paste into a Code node.\n\n### How it works\nThe form collects your request, sample items and the Code node mode, and invalid JSON is sent back before any agent runs. One agent writes the code and executes it in an isolated Amazon Bedrock AgentCore Code Interpreter sandbox. A second agent, which did not write it, runs at least seven cases (empty, null, blank, missing and wrong-typed fields) in its own sandbox session and checks each output against your request. If a case fails, the first agent fixes the code once and a fresh tester checks it again. n8n then marks the code ready only if every case passed, both agents really executed it, and it avoids things a Code node blocks such as require, import and fetch.\n\n### Setup steps\n- Install the verified community node @aws/n8n-nodes-agentcore, version 0.5.1 or later.\n- Create an Amazon Bedrock AgentCore API credential with AWS keys, a Region and an execution role ARN (see the node README for the IAM policy), and select it on both agent nodes.\n- Open the form URL and submit a request.\n\n### Customization\nChange the model in Set Agent Settings, or add your own checks to the tester's system prompt.\n\nThe sandbox runs JavaScript on Deno, which is close to but not identical to the Node.js runtime n8n uses. The first run takes a few minutes while AgentCore creates the agent; later runs take one to three minutes. Tested with n8n 2.35.5 and node 0.5.1."
+        "width": 480,
+        "height": 1408,
+        "content": "## Build a tested n8n Code node from plain English with Amazon Bedrock AgentCore\n\nDescribe the transformation you need and paste a few sample items. You get JavaScript that has already run, plus the results of tests written by a second agent, ready to paste into a Code node.\n\n### How it works\nThe form collects your request, sample items and the Code node mode, and invalid JSON is sent back before any agent runs. One agent writes the code and executes it in an isolated Amazon Bedrock AgentCore Code Interpreter sandbox. A second agent, which did not write it, runs at least seven cases (empty, null, blank, missing and wrong-typed fields) in its own sandbox session and checks each output against your request. If a case fails, the first agent fixes the code once and a fresh tester checks it again. n8n then marks the code ready only if every case passed, both agents really executed it, and it avoids things a Code node blocks such as require, import and fetch.\n\n### Setup steps\n- Install the verified community node @aws/n8n-nodes-agentcore, version 0.5.1 or later.\n- Create an Amazon Bedrock AgentCore API credential with AWS keys, a Region and an execution role ARN (see the node README for the IAM policy), and select it on both agent nodes.\n- Open the form URL and submit a request.\n\n### Customization\nChange the model in Configure Agent Settings, or add your own checks to the tester's system prompt.\n\nThe sandbox runs JavaScript on Deno, which is close to but not identical to the Node.js runtime n8n uses. The first run takes a few minutes while AgentCore creates the agent; later runs take one to three minutes. Tested with n8n 2.35.5 and node 0.5.1."
       }
     },
     {
       "id": "form",
-      "name": "When Code Request Is Submitted",
+      "name": "On Code Request Submission",
       "type": "n8n-nodes-base.formTrigger",
       "typeVersion": 2.6,
       "position": [
@@ -71,7 +71,7 @@
     },
     {
       "id": "settings",
-      "name": "Set Agent Settings",
+      "name": "Configure Agent Settings",
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
@@ -100,7 +100,7 @@
     },
     {
       "id": "check",
-      "name": "Check Sample Input",
+      "name": "Validate Form Input",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
@@ -108,12 +108,12 @@
         60
       ],
       "parameters": {
-        "jsCode": "// Validates the form input before any agent runs.\nconst form = $('When Code Request Is Submitted').first().json;\nconst settings = $('Set Agent Settings').first().json;\nlet items;\nlet problem = '';\ntry {\n  const parsed = JSON.parse(form.sampleItems);\n  const list = Array.isArray(parsed) ? parsed : [parsed];\n  if (list.length === 0) problem = 'Add at least one sample item.';\n  else if (list.length > 20) problem = 'Use 20 sample items or fewer.';\n  else if (!list.every((x) => x && typeof x === 'object' && !Array.isArray(x)))\n    problem = 'Each sample item must be a JSON object, for example {\"name\": \"Ada\"}.';\n  // Accept both plain objects and n8n items ({ json: {...} }).\n  items = list.map((x) => (x.json && typeof x.json === 'object' ? { json: x.json } : { json: x }));\n} catch (e) {\n  problem = 'Sample items are not valid JSON: ' + e.message;\n}\nconst request = String(form.request || '').trim();\nif (!problem && request.length < 10) problem = 'Describe what the code should do in a sentence or more.';\nreturn [{\n  json: {\n    valid: problem === '',\n    problem,\n    request,\n    mode: form.mode,\n    samples: problem ? [] : items,\n    ...settings,\n  },\n}];"
+        "jsCode": "// Validates the form input before any agent runs.\nconst form = $('On Code Request Submission').first().json;\nconst settings = $('Configure Agent Settings').first().json;\nlet items;\nlet problem = '';\ntry {\n  const parsed = JSON.parse(form.sampleItems);\n  const list = Array.isArray(parsed) ? parsed : [parsed];\n  if (list.length === 0) problem = 'Add at least one sample item.';\n  else if (list.length > 20) problem = 'Use 20 sample items or fewer.';\n  else if (!list.every((x) => x && typeof x === 'object' && !Array.isArray(x)))\n    problem = 'Each sample item must be a JSON object, for example {\"name\": \"Ada\"}.';\n  // Accept both plain objects and n8n items ({ json: {...} }).\n  items = list.map((x) => (x.json && typeof x.json === 'object' ? { json: x.json } : { json: x }));\n} catch (e) {\n  problem = 'Sample items are not valid JSON: ' + e.message;\n}\nconst request = String(form.request || '').trim();\nif (!problem && request.length < 10) problem = 'Describe what the code should do in a sentence or more.';\nreturn [{\n  json: {\n    valid: problem === '',\n    problem,\n    request,\n    mode: form.mode,\n    samples: problem ? [] : items,\n    ...settings,\n  },\n}];"
       }
     },
     {
       "id": "ifvalid",
-      "name": "Is Input Valid?",
+      "name": "Confirm Input Validity",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
@@ -147,12 +147,12 @@
     },
     {
       "id": "bad",
-      "name": "Show Input Problem",
+      "name": "Display Input Error",
       "type": "n8n-nodes-base.form",
       "typeVersion": 2.5,
       "position": [
         1800,
-        240
+        300
       ],
       "parameters": {
         "operation": "completion",
@@ -162,12 +162,12 @@
     },
     {
       "id": "coder",
-      "name": "Write And Run The Code",
+      "name": "Write And Run Code With AgentCore",
       "type": "@aws/n8n-nodes-agentcore.agentCoreHarness",
       "typeVersion": 3,
       "position": [
-        1800,
-        -40
+        1808,
+        -112
       ],
       "onError": "continueRegularOutput",
       "parameters": {
@@ -203,25 +203,25 @@
     },
     {
       "id": "extract",
-      "name": "Extract Code",
+      "name": "Extract Executed Code",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        2020,
-        -40
+        2016,
+        -112
       ],
       "parameters": {
-        "jsCode": "// Pulls the code out of the coder's reply and records whether it ran code.\nconst reply = $json.response || '';\nconst block = reply.match(/```(?:javascript|js)?\\s*\\n([\\s\\S]*?)```/);\nconst summary = (reply.match(/SUMMARY:\\s*(.+)/) || [])[1] || '';\nconst ranCode = ($json.toolUses || []).some((t) => t.name === 'code_interpreter');\nconst input = $('Check Sample Input').first().json;\nreturn [{\n  json: {\n    ...input,\n    code: block ? block[1].trim() : '',\n    summary: summary.trim(),\n    coderRanCode: ranCode,\n    coderError: $json.error ? String($json.error.message || $json.error) : '',\n  },\n}];"
+        "jsCode": "// Pulls the code out of the coder's reply and records whether it ran code.\nconst reply = $json.response || '';\nconst block = reply.match(/```(?:javascript|js)?\\s*\\n([\\s\\S]*?)```/);\nconst summary = (reply.match(/SUMMARY:\\s*(.+)/) || [])[1] || '';\nconst ranCode = ($json.toolUses || []).some((t) => t.name === 'code_interpreter');\nconst input = $('Validate Form Input').first().json;\nreturn [{\n  json: {\n    ...input,\n    code: block ? block[1].trim() : '',\n    summary: summary.trim(),\n    coderRanCode: ranCode,\n    coderError: $json.error ? String($json.error.message || $json.error) : '',\n  },\n}];"
       }
     },
     {
       "id": "tester",
-      "name": "Try To Break The Code",
+      "name": "Test Code for Failures",
       "type": "@aws/n8n-nodes-agentcore.agentCoreHarness",
       "typeVersion": 3,
       "position": [
-        2240,
-        -40
+        2272,
+        -32
       ],
       "onError": "continueRegularOutput",
       "parameters": {
@@ -257,25 +257,25 @@
     },
     {
       "id": "report",
-      "name": "Check Test Report",
+      "name": "Evaluate Test Report",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        2460,
-        -40
+        2496,
+        -32
       ],
       "parameters": {
-        "jsCode": "// Decides \"ready\" only from things n8n can check itself.\nconst coder = $('Extract Code').first().json;\nconst tester = $json;\nlet report = null;\nconst raw = tester.response || '';\nconst jsonText = (raw.match(/\\{[\\s\\S]*\\}/) || [])[0];\ntry { report = jsonText ? JSON.parse(jsonText) : null; } catch (e) { report = null; }\n\nconst code = coder.code;\nconst issues = [];\n// Surface agent failures (for example expired AWS credentials) first.\nif (coder.coderError) issues.push('The coder agent failed: ' + coder.coderError);\nif (tester.error) issues.push('The tester agent failed: ' + String(tester.error.message || tester.error));\nif (!code) issues.push('The coder did not return a code block.');\nif (!coder.coderRanCode) issues.push('The coder did not run its code in the sandbox.');\n// The tester must have executed this exact code, not just reasoned about it.\n// The tester must have executed this code, not just reasoned about it: its\n// sandbox calls must contain most of the code's distinctive identifiers.\n// Ignore comments and string literals: a tester may strip comments when it runs the code.\nconst bare = code.replace(/\\/\\*[\\s\\S]*?\\*\\//g, ' ').replace(/\\/\\/[^\\n]*/g, ' ').replace(/(['\"`])(?:\\\\.|(?!\\1)[^\\\\])*\\1/g, ' ');\nconst common = ['return', 'function', 'typeof', 'length', 'string', 'number', 'undefined', 'results', '$input', 'object'];\nconst words = [...new Set((bare.match(/[A-Za-z_$][A-Za-z0-9_$]{5,}/g) || []))].filter((w) => !common.includes(w)).slice(0, 8);\nconst testerInput = (tester.toolUses || []).filter((t) => t.name === 'code_interpreter').map((t) => JSON.stringify(t.input || {})).join(' ');\nconst testerRanThisCode = words.length > 0 && words.filter((w) => testerInput.includes(w)).length >= Math.ceil(words.length * 0.75);\nif (!testerRanThisCode) issues.push('The tester did not run this code in the sandbox.');\n// Cloud Code nodes cannot load modules or reach the network.\nfor (const [re, why] of [\n  [/\\brequire\\s*\\(/, 'uses require'],\n  [/^\\s*import\\s/m, 'uses import'],\n  [/\\bfetch\\s*\\(/, 'calls fetch'],\n  [/\\bprocess\\./, 'uses process'],\n  [/\\bDeno\\./, 'uses Deno'],\n]) if (re.test(code)) issues.push('The code ' + why + ', which an n8n Code node does not allow.');\nif (!report) issues.push('The tester did not return a readable report.');\nconst cases = Array.isArray(report?.cases) ? report.cases : [];\nif (report && cases.length < 7) issues.push('The tester ran fewer than 7 cases.');\nconst failed = cases.filter((c) => !c.passed);\nconst ready = issues.length === 0 && report?.verdict === 'pass' && failed.length === 0;\n\nconst esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\nconst rows = cases.map((c) => `<tr><td>${c.passed ? '✅' : '❌'}</td><td>${esc(c.name)}</td><td>${esc(c.problem)}</td></tr>`).join('');\nconst html = `<h2>${ready ? '✅ Tested and ready to paste' : '⚠️ Not ready: review before use'}</h2>\n<p>Checked in one round.</p>\n<p><b>Request:</b> ${esc(coder.request)}<br><b>Mode:</b> ${esc(coder.mode)}<br><b>What it does:</b> ${esc(coder.summary)}</p>\n${issues.length ? `<p><b>Checks that failed:</b><br>${issues.map(esc).join('<br>')}</p>` : ''}\n<p>Paste this into a Code node set to <b>${esc(coder.mode)}</b>, language JavaScript:</p>\n<pre style=\"white-space:pre-wrap;text-align:left;background:#f4f4f4;padding:12px\">${esc(code)}</pre>\n<h3>Tests run in the sandbox (${cases.length})</h3>\n<table style=\"text-align:left\">${rows}</table>`;\nconst canFix = !ready && failed.length > 0 && !coder.coderError && !tester.error && !!code;\nreturn [{ json: { ready, canFix, issues, verdict: report?.verdict ?? 'none', testsRun: cases.length, failedCases: failed, code, html, ...input0() } }];\nfunction input0() { const i = $('Check Sample Input').first().json; return { request: i.request, mode: i.mode, samples: i.samples, agentName: i.agentName, modelId: i.modelId }; }"
+        "jsCode": "// Decides \"ready\" only from things n8n can check itself.\nconst coder = $('Extract Executed Code').first().json;\nconst tester = $json;\nlet report = null;\nconst raw = tester.response || '';\nconst jsonText = (raw.match(/\\{[\\s\\S]*\\}/) || [])[0];\ntry { report = jsonText ? JSON.parse(jsonText) : null; } catch (e) { report = null; }\n\nconst code = coder.code;\nconst issues = [];\n// Surface agent failures (for example expired AWS credentials) first.\nif (coder.coderError) issues.push('The coder agent failed: ' + coder.coderError);\nif (tester.error) issues.push('The tester agent failed: ' + String(tester.error.message || tester.error));\nif (!code) issues.push('The coder did not return a code block.');\nif (!coder.coderRanCode) issues.push('The coder did not run its code in the sandbox.');\n// The tester must have executed this code, not just reasoned about it: its\n// sandbox calls must contain most of the code's distinctive identifiers.\n// Ignore comments and string literals: a tester may strip comments when it runs the code.\nconst bare = code.replace(/\\/\\*[\\s\\S]*?\\*\\//g, ' ').replace(/\\/\\/[^\\n]*/g, ' ').replace(/(['\"`])(?:\\\\.|(?!\\1)[^\\\\])*\\1/g, ' ');\nconst common = ['return', 'function', 'typeof', 'length', 'string', 'number', 'undefined', 'results', '$input', 'object'];\nconst words = [...new Set((bare.match(/[A-Za-z_$][A-Za-z0-9_$]{5,}/g) || []))].filter((w) => !common.includes(w)).slice(0, 8);\nconst testerInput = (tester.toolUses || []).filter((t) => t.name === 'code_interpreter').map((t) => JSON.stringify(t.input || {})).join(' ');\nconst testerRanThisCode = words.length > 0 && words.filter((w) => testerInput.includes(w)).length >= Math.ceil(words.length * 0.75);\nif (!testerRanThisCode) issues.push('The tester did not run this code in the sandbox.');\n// Cloud Code nodes cannot load modules or reach the network.\nfor (const [re, why] of [\n  [/\\brequire\\s*\\(/, 'uses require'],\n  [/^\\s*import\\s/m, 'uses import'],\n  [/\\bfetch\\s*\\(/, 'calls fetch'],\n  [/\\bprocess\\./, 'uses process'],\n  [/\\bDeno\\./, 'uses Deno'],\n]) if (re.test(code)) issues.push('The code ' + why + ', which an n8n Code node does not allow.');\nif (!report) issues.push('The tester did not return a readable report.');\nconst cases = Array.isArray(report?.cases) ? report.cases : [];\nif (report && cases.length < 7) issues.push('The tester ran fewer than 7 cases.');\nconst failed = cases.filter((c) => !c.passed);\nconst ready = issues.length === 0 && report?.verdict === 'pass' && failed.length === 0;\n\nconst esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\nconst rows = cases.map((c) => `<tr><td>${c.passed ? '✅' : '❌'}</td><td>${esc(c.name)}</td><td>${esc(c.problem)}</td></tr>`).join('');\nconst html = `<h2>${ready ? '✅ Tested and ready to paste' : '⚠️ Not ready: review before use'}</h2>\n<p>Checked in one round.</p>\n<p><b>Request:</b> ${esc(coder.request)}<br><b>Mode:</b> ${esc(coder.mode)}<br><b>What it does:</b> ${esc(coder.summary)}</p>\n${issues.length ? `<p><b>Checks that failed:</b><br>${issues.map(esc).join('<br>')}</p>` : ''}\n<p>Paste this into a Code node set to <b>${esc(coder.mode)}</b>, language JavaScript:</p>\n<pre style=\"white-space:pre-wrap;text-align:left;background:#f4f4f4;padding:12px\">${esc(code)}</pre>\n<h3>Tests run in the sandbox (${cases.length})</h3>\n<table style=\"text-align:left\">${rows}</table>`;\nconst canFix = !ready && failed.length > 0 && !coder.coderError && !tester.error && !!code;\nreturn [{ json: { ready, canFix, issues, verdict: report?.verdict ?? 'none', testsRun: cases.length, failedCases: failed, code, html, ...input0() } }];\nfunction input0() { const i = $('Validate Form Input').first().json; return { request: i.request, mode: i.mode, samples: i.samples, agentName: i.agentName, modelId: i.modelId }; }"
       }
     },
     {
       "id": "iffix",
-      "name": "Needs A Fix?",
+      "name": "Assess if Fix Needed",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
-        2680,
-        -40
+        2720,
+        -32
       ],
       "parameters": {
         "conditions": {
@@ -304,7 +304,7 @@
     },
     {
       "id": "done",
-      "name": "Show Tested Code",
+      "name": "Display Validated Code",
       "type": "n8n-nodes-base.form",
       "typeVersion": 2.5,
       "position": [
@@ -319,7 +319,7 @@
     },
     {
       "id": "fixer",
-      "name": "Fix The Failing Cases",
+      "name": "Resolve Code Failures",
       "type": "@aws/n8n-nodes-agentcore.agentCoreHarness",
       "typeVersion": 3,
       "position": [
@@ -360,7 +360,7 @@
     },
     {
       "id": "extract2",
-      "name": "Extract Fixed Code",
+      "name": "Extract Resolved Code",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
@@ -368,17 +368,17 @@
         220
       ],
       "parameters": {
-        "jsCode": "// Pulls the code out of the coder's reply and records whether it ran code.\nconst reply = $json.response || '';\nconst block = reply.match(/```(?:javascript|js)?\\s*\\n([\\s\\S]*?)```/);\nconst summary = (reply.match(/SUMMARY:\\s*(.+)/) || [])[1] || '';\nconst ranCode = ($json.toolUses || []).some((t) => t.name === 'code_interpreter');\nconst input = $('Check Sample Input').first().json;\nreturn [{\n  json: {\n    ...input,\n    code: block ? block[1].trim() : '',\n    summary: summary.trim(),\n    coderRanCode: ranCode,\n    coderError: $json.error ? String($json.error.message || $json.error) : '',\n  },\n}];"
+        "jsCode": "// Pulls the code out of the coder's reply and records whether it ran code.\nconst reply = $json.response || '';\nconst block = reply.match(/```(?:javascript|js)?\\s*\\n([\\s\\S]*?)```/);\nconst summary = (reply.match(/SUMMARY:\\s*(.+)/) || [])[1] || '';\nconst ranCode = ($json.toolUses || []).some((t) => t.name === 'code_interpreter');\nconst input = $('Validate Form Input').first().json;\nreturn [{\n  json: {\n    ...input,\n    code: block ? block[1].trim() : '',\n    summary: summary.trim(),\n    coderRanCode: ranCode,\n    coderError: $json.error ? String($json.error.message || $json.error) : '',\n  },\n}];"
       }
     },
     {
       "id": "retester",
-      "name": "Retest The Fixed Code",
+      "name": "Validate Fixed Code",
       "type": "@aws/n8n-nodes-agentcore.agentCoreHarness",
       "typeVersion": 3,
       "position": [
-        3380,
-        220
+        3408,
+        224
       ],
       "onError": "continueRegularOutput",
       "parameters": {
@@ -414,25 +414,25 @@
     },
     {
       "id": "report2",
-      "name": "Check Final Report",
+      "name": "Review Final Code Test",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        3600,
-        220
+        3632,
+        224
       ],
       "parameters": {
-        "jsCode": "// Decides \"ready\" only from things n8n can check itself.\nconst coder = $('Extract Fixed Code').first().json;\nconst tester = $json;\nlet report = null;\nconst raw = tester.response || '';\nconst jsonText = (raw.match(/\\{[\\s\\S]*\\}/) || [])[0];\ntry { report = jsonText ? JSON.parse(jsonText) : null; } catch (e) { report = null; }\n\nconst code = coder.code;\nconst issues = [];\n// Surface agent failures (for example expired AWS credentials) first.\nif (coder.coderError) issues.push('The coder agent failed: ' + coder.coderError);\nif (tester.error) issues.push('The tester agent failed: ' + String(tester.error.message || tester.error));\nif (!code) issues.push('The coder did not return a code block.');\nif (!coder.coderRanCode) issues.push('The coder did not run its code in the sandbox.');\n// The tester must have executed this exact code, not just reasoned about it.\n// The tester must have executed this code, not just reasoned about it: its\n// sandbox calls must contain most of the code's distinctive identifiers.\n// Ignore comments and string literals: a tester may strip comments when it runs the code.\nconst bare = code.replace(/\\/\\*[\\s\\S]*?\\*\\//g, ' ').replace(/\\/\\/[^\\n]*/g, ' ').replace(/(['\"`])(?:\\\\.|(?!\\1)[^\\\\])*\\1/g, ' ');\nconst common = ['return', 'function', 'typeof', 'length', 'string', 'number', 'undefined', 'results', '$input', 'object'];\nconst words = [...new Set((bare.match(/[A-Za-z_$][A-Za-z0-9_$]{5,}/g) || []))].filter((w) => !common.includes(w)).slice(0, 8);\nconst testerInput = (tester.toolUses || []).filter((t) => t.name === 'code_interpreter').map((t) => JSON.stringify(t.input || {})).join(' ');\nconst testerRanThisCode = words.length > 0 && words.filter((w) => testerInput.includes(w)).length >= Math.ceil(words.length * 0.75);\nif (!testerRanThisCode) issues.push('The tester did not run this code in the sandbox.');\n// Cloud Code nodes cannot load modules or reach the network.\nfor (const [re, why] of [\n  [/\\brequire\\s*\\(/, 'uses require'],\n  [/^\\s*import\\s/m, 'uses import'],\n  [/\\bfetch\\s*\\(/, 'calls fetch'],\n  [/\\bprocess\\./, 'uses process'],\n  [/\\bDeno\\./, 'uses Deno'],\n]) if (re.test(code)) issues.push('The code ' + why + ', which an n8n Code node does not allow.');\nif (!report) issues.push('The tester did not return a readable report.');\nconst cases = Array.isArray(report?.cases) ? report.cases : [];\nif (report && cases.length < 7) issues.push('The tester ran fewer than 7 cases.');\nconst failed = cases.filter((c) => !c.passed);\nconst ready = issues.length === 0 && report?.verdict === 'pass' && failed.length === 0;\n\nconst esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\nconst rows = cases.map((c) => `<tr><td>${c.passed ? '✅' : '❌'}</td><td>${esc(c.name)}</td><td>${esc(c.problem)}</td></tr>`).join('');\nconst html = `<h2>${ready ? '✅ Tested and ready to paste' : '⚠️ Not ready: review before use'}</h2>\n<p>The first version failed some tests. This is the fixed version, re-tested by a fresh tester.</p>\n<p><b>Request:</b> ${esc(coder.request)}<br><b>Mode:</b> ${esc(coder.mode)}<br><b>What it does:</b> ${esc(coder.summary)}</p>\n${issues.length ? `<p><b>Checks that failed:</b><br>${issues.map(esc).join('<br>')}</p>` : ''}\n<p>Paste this into a Code node set to <b>${esc(coder.mode)}</b>, language JavaScript:</p>\n<pre style=\"white-space:pre-wrap;text-align:left;background:#f4f4f4;padding:12px\">${esc(code)}</pre>\n<h3>Tests run in the sandbox (${cases.length})</h3>\n<table style=\"text-align:left\">${rows}</table>`;\nconst canFix = !ready && failed.length > 0 && !coder.coderError && !tester.error && !!code;\nreturn [{ json: { ready, canFix, issues, verdict: report?.verdict ?? 'none', testsRun: cases.length, failedCases: failed, code, html, ...input0() } }];\nfunction input0() { const i = $('Check Sample Input').first().json; return { request: i.request, mode: i.mode, samples: i.samples, agentName: i.agentName, modelId: i.modelId }; }"
+        "jsCode": "// Decides \"ready\" only from things n8n can check itself.\nconst coder = $('Extract Resolved Code').first().json;\nconst tester = $json;\nlet report = null;\nconst raw = tester.response || '';\nconst jsonText = (raw.match(/\\{[\\s\\S]*\\}/) || [])[0];\ntry { report = jsonText ? JSON.parse(jsonText) : null; } catch (e) { report = null; }\n\nconst code = coder.code;\nconst issues = [];\n// Surface agent failures (for example expired AWS credentials) first.\nif (coder.coderError) issues.push('The coder agent failed: ' + coder.coderError);\nif (tester.error) issues.push('The tester agent failed: ' + String(tester.error.message || tester.error));\nif (!code) issues.push('The coder did not return a code block.');\nif (!coder.coderRanCode) issues.push('The coder did not run its code in the sandbox.');\n// The tester must have executed this code, not just reasoned about it: its\n// sandbox calls must contain most of the code's distinctive identifiers.\n// Ignore comments and string literals: a tester may strip comments when it runs the code.\nconst bare = code.replace(/\\/\\*[\\s\\S]*?\\*\\//g, ' ').replace(/\\/\\/[^\\n]*/g, ' ').replace(/(['\"`])(?:\\\\.|(?!\\1)[^\\\\])*\\1/g, ' ');\nconst common = ['return', 'function', 'typeof', 'length', 'string', 'number', 'undefined', 'results', '$input', 'object'];\nconst words = [...new Set((bare.match(/[A-Za-z_$][A-Za-z0-9_$]{5,}/g) || []))].filter((w) => !common.includes(w)).slice(0, 8);\nconst testerInput = (tester.toolUses || []).filter((t) => t.name === 'code_interpreter').map((t) => JSON.stringify(t.input || {})).join(' ');\nconst testerRanThisCode = words.length > 0 && words.filter((w) => testerInput.includes(w)).length >= Math.ceil(words.length * 0.75);\nif (!testerRanThisCode) issues.push('The tester did not run this code in the sandbox.');\n// Cloud Code nodes cannot load modules or reach the network.\nfor (const [re, why] of [\n  [/\\brequire\\s*\\(/, 'uses require'],\n  [/^\\s*import\\s/m, 'uses import'],\n  [/\\bfetch\\s*\\(/, 'calls fetch'],\n  [/\\bprocess\\./, 'uses process'],\n  [/\\bDeno\\./, 'uses Deno'],\n]) if (re.test(code)) issues.push('The code ' + why + ', which an n8n Code node does not allow.');\nif (!report) issues.push('The tester did not return a readable report.');\nconst cases = Array.isArray(report?.cases) ? report.cases : [];\nif (report && cases.length < 7) issues.push('The tester ran fewer than 7 cases.');\nconst failed = cases.filter((c) => !c.passed);\nconst ready = issues.length === 0 && report?.verdict === 'pass' && failed.length === 0;\n\nconst esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\nconst rows = cases.map((c) => `<tr><td>${c.passed ? '✅' : '❌'}</td><td>${esc(c.name)}</td><td>${esc(c.problem)}</td></tr>`).join('');\nconst html = `<h2>${ready ? '✅ Tested and ready to paste' : '⚠️ Not ready: review before use'}</h2>\n<p>The first version failed some tests. This is the fixed version, re-tested by a fresh tester.</p>\n<p><b>Request:</b> ${esc(coder.request)}<br><b>Mode:</b> ${esc(coder.mode)}<br><b>What it does:</b> ${esc(coder.summary)}</p>\n${issues.length ? `<p><b>Checks that failed:</b><br>${issues.map(esc).join('<br>')}</p>` : ''}\n<p>Paste this into a Code node set to <b>${esc(coder.mode)}</b>, language JavaScript:</p>\n<pre style=\"white-space:pre-wrap;text-align:left;background:#f4f4f4;padding:12px\">${esc(code)}</pre>\n<h3>Tests run in the sandbox (${cases.length})</h3>\n<table style=\"text-align:left\">${rows}</table>`;\nconst canFix = !ready && failed.length > 0 && !coder.coderError && !tester.error && !!code;\nreturn [{ json: { ready, canFix, issues, verdict: report?.verdict ?? 'none', testsRun: cases.length, failedCases: failed, code, html, ...input0() } }];\nfunction input0() { const i = $('Validate Form Input').first().json; return { request: i.request, mode: i.mode, samples: i.samples, agentName: i.agentName, modelId: i.modelId }; }"
       }
     },
     {
       "id": "done2",
-      "name": "Show Fixed Code",
+      "name": "Show Finalized Code",
       "type": "n8n-nodes-base.form",
       "typeVersion": 2.5,
       "position": [
-        3820,
-        220
+        3856,
+        224
       ],
       "parameters": {
         "operation": "completion",
@@ -441,206 +441,286 @@
       }
     },
     {
-      "id": "sticky-input",
+      "id": "sticky-s1",
       "name": "Sticky Note1",
       "type": "n8n-nodes-base.stickyNote",
       "typeVersion": 1,
       "position": [
-        840,
-        -200
+        832,
+        -120
       ],
       "parameters": {
         "color": 7,
-        "width": 840,
-        "height": 600,
-        "content": "## Collect and check the request\nThe form takes the request, sample items as a JSON array, and the Code node mode. Invalid input goes straight back to the person with the reason, so no agent time is spent on it."
+        "width": 416,
+        "height": 324,
+        "content": "## Receive code request\n\nCaptures the user's plain-English Code node request from a form and adds the Amazon Bedrock AgentCore settings needed by downstream nodes."
       }
     },
     {
-      "id": "sticky-agents",
+      "id": "sticky-s2",
       "name": "Sticky Note2",
       "type": "n8n-nodes-base.stickyNote",
       "typeVersion": 1,
       "position": [
-        1740,
-        -200
+        1272,
+        -120
       ],
       "parameters": {
         "color": 7,
-        "width": 1060,
-        "height": 360,
-        "content": "## Write, test and verify code\nBoth agents share one AgentCore harness but use separate sessions and only the Code Interpreter tool (no shell or file tools). n8n itself checks the report: the tester must have executed this exact code."
+        "width": 416,
+        "height": 324,
+        "content": "## Validate submitted input\n\nChecks the submitted sample input and routes the workflow based on whether the request is usable before any agent work begins."
       }
     },
     {
-      "id": "sticky-fix",
+      "id": "sticky-s3",
       "name": "Sticky Note3",
       "type": "n8n-nodes-base.stickyNote",
       "typeVersion": 1,
       "position": [
-        2880,
-        20
+        1752,
+        60
       ],
       "parameters": {
         "color": 7,
-        "width": 1080,
-        "height": 360,
-        "content": "## Fix once and retest\nIf any case failed, the coder gets the failures in its own session and fixes the code once. A fresh tester session then checks the fixed version."
+        "width": 240,
+        "height": 384,
+        "content": "## Show input problem\n\nDisplays a response when the submitted request or sample input fails validation."
+      }
+    },
+    {
+      "id": "sticky-s4",
+      "name": "Sticky Note4",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1760,
+        -292
+      ],
+      "parameters": {
+        "color": 7,
+        "width": 416,
+        "height": 324,
+        "content": "## Generate initial code\n\nUses the coder agent to write and run the first version of the Code node, then extracts the code from the agent response."
+      }
+    },
+    {
+      "id": "sticky-s5",
+      "name": "Sticky Note5",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        2224,
+        -212
+      ],
+      "parameters": {
+        "color": 7,
+        "width": 640,
+        "height": 324,
+        "content": "## Test generated code\n\nRuns the generated code through a tester agent, evaluates the test report with deterministic n8n checks, and decides whether a fix is required."
+      }
+    },
+    {
+      "id": "sticky-s6",
+      "name": "Sticky Note6",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        2892,
+        -380
+      ],
+      "parameters": {
+        "color": 7,
+        "width": 240,
+        "height": 384,
+        "content": "## Show tested code\n\nDisplays the successfully tested code when the first generated version is considered ready."
+      }
+    },
+    {
+      "id": "sticky-s7",
+      "name": "Sticky Note7",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        2892,
+        40
+      ],
+      "parameters": {
+        "color": 7,
+        "width": 416,
+        "height": 324,
+        "content": "## Fix failing cases\n\nSends failing cases to a fixer agent and extracts the corrected code from its response."
+      }
+    },
+    {
+      "id": "sticky-s8",
+      "name": "Sticky Note8",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        3360,
+        44
+      ],
+      "parameters": {
+        "color": 7,
+        "width": 640,
+        "height": 324,
+        "content": "## Retest fixed code\n\nRetests the corrected code, checks the final report, and shows the fixed result to the user."
       }
     }
   ],
   "connections": {
-    "When Code Request Is Submitted": {
+    "On Code Request Submission": {
       "main": [
         [
           {
-            "node": "Set Agent Settings",
+            "node": "Configure Agent Settings",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Set Agent Settings": {
+    "Configure Agent Settings": {
       "main": [
         [
           {
-            "node": "Check Sample Input",
+            "node": "Validate Form Input",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Check Sample Input": {
+    "Validate Form Input": {
       "main": [
         [
           {
-            "node": "Is Input Valid?",
+            "node": "Confirm Input Validity",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Is Input Valid?": {
+    "Confirm Input Validity": {
       "main": [
         [
           {
-            "node": "Write And Run The Code",
+            "node": "Write And Run Code With AgentCore",
             "type": "main",
             "index": 0
           }
         ],
         [
           {
-            "node": "Show Input Problem",
+            "node": "Display Input Error",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Write And Run The Code": {
+    "Write And Run Code With AgentCore": {
       "main": [
         [
           {
-            "node": "Extract Code",
+            "node": "Extract Executed Code",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Extract Code": {
+    "Extract Executed Code": {
       "main": [
         [
           {
-            "node": "Try To Break The Code",
+            "node": "Test Code for Failures",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Try To Break The Code": {
+    "Test Code for Failures": {
       "main": [
         [
           {
-            "node": "Check Test Report",
+            "node": "Evaluate Test Report",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Check Test Report": {
+    "Evaluate Test Report": {
       "main": [
         [
           {
-            "node": "Needs A Fix?",
+            "node": "Assess if Fix Needed",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Needs A Fix?": {
+    "Assess if Fix Needed": {
       "main": [
         [
           {
-            "node": "Fix The Failing Cases",
+            "node": "Resolve Code Failures",
             "type": "main",
             "index": 0
           }
         ],
         [
           {
-            "node": "Show Tested Code",
+            "node": "Display Validated Code",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Fix The Failing Cases": {
+    "Resolve Code Failures": {
       "main": [
         [
           {
-            "node": "Extract Fixed Code",
+            "node": "Extract Resolved Code",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Extract Fixed Code": {
+    "Extract Resolved Code": {
       "main": [
         [
           {
-            "node": "Retest The Fixed Code",
+            "node": "Validate Fixed Code",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Retest The Fixed Code": {
+    "Validate Fixed Code": {
       "main": [
         [
           {
-            "node": "Check Final Report",
+            "node": "Review Final Code Test",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Check Final Report": {
+    "Review Final Code Test": {
       "main": [
         [
           {
-            "node": "Show Fixed Code",
+            "node": "Show Finalized Code",
             "type": "main",
             "index": 0
           }

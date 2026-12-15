@@ -109,7 +109,6 @@ if (coder.coderError) issues.push('The coder agent failed: ' + coder.coderError)
 if (tester.error) issues.push('The tester agent failed: ' + String(tester.error.message || tester.error));
 if (!code) issues.push('The coder did not return a code block.');
 if (!coder.coderRanCode) issues.push('The coder did not run its code in the sandbox.');
-// The tester must have executed this exact code, not just reasoned about it.
 // The tester must have executed this code, not just reasoned about it: its
 // sandbox calls must contain most of the code's distinctive identifiers.
 // Ignore comments and string literals: a tester may strip comments when it runs the code.
@@ -244,7 +243,7 @@ The form collects your request, sample items and the Code node mode, and invalid
 - Open the form URL and submit a request.
 
 ### Customization
-Change the model in Set Agent Settings, or add your own checks to the tester's system prompt.
+Change the model in Configure Agent Settings, or add your own checks to the tester's system prompt.
 
 The sandbox runs JavaScript on Deno, which is close to but not identical to the Node.js runtime n8n uses. The first run takes a few minutes while AgentCore creates the agent; later runs take one to three minutes. Tested with n8n 2.35.5 and node 0.5.1."""
 
@@ -285,6 +284,57 @@ connections = {
     'Retest The Fixed Code': link('Check Final Report'),
     'Check Final Report': link('Show Fixed Code'),
 }
+
+# Layout and names from n8n's Creator hub review suggestion (2026-12-16).
+RENAME = {
+    'When Code Request Is Submitted': 'On Code Request Submission',
+    'Set Agent Settings': 'Configure Agent Settings',
+    'Check Sample Input': 'Validate Form Input',
+    'Is Input Valid?': 'Confirm Input Validity',
+    'Show Input Problem': 'Display Input Error',
+    'Write And Run The Code': 'Write And Run Code With AgentCore',
+    'Extract Code': 'Extract Executed Code',
+    'Try To Break The Code': 'Test Code for Failures',
+    'Check Test Report': 'Evaluate Test Report',
+    'Needs A Fix?': 'Assess if Fix Needed',
+    'Show Tested Code': 'Display Validated Code',
+    'Fix The Failing Cases': 'Resolve Code Failures',
+    'Extract Fixed Code': 'Extract Resolved Code',
+    'Retest The Fixed Code': 'Validate Fixed Code',
+    'Check Final Report': 'Review Final Code Test',
+    'Show Fixed Code': 'Show Finalized Code',
+}
+POS = {'form': [880, 60], 'settings': [1100, 60], 'check': [1320, 60], 'ifvalid': [1540, 60], 'bad': [1800, 300],
+       'coder': [1808, -112], 'extract': [2016, -112], 'tester': [2272, -32], 'report': [2496, -32], 'iffix': [2720, -32],
+       'done': [2940, -140], 'fixer': [2940, 220], 'extract2': [3160, 220], 'retester': [3408, 224], 'report2': [3632, 224], 'done2': [3856, 224]}
+SECTIONS = [  # (node ids covered, width, text)
+    (['form', 'settings'], 416, "## Receive code request\n\nCaptures the user's plain-English Code node request from a form and adds the Amazon Bedrock AgentCore settings needed by downstream nodes."),
+    (['check', 'ifvalid'], 416, "## Validate submitted input\n\nChecks the submitted sample input and routes the workflow based on whether the request is usable before any agent work begins."),
+    (['bad'], 240, "## Show input problem\n\nDisplays a response when the submitted request or sample input fails validation."),
+    (['coder', 'extract'], 416, "## Generate initial code\n\nUses the coder agent to write and run the first version of the Code node, then extracts the code from the agent response."),
+    (['tester', 'report', 'iffix'], 640, "## Test generated code\n\nRuns the generated code through a tester agent, evaluates the test report with deterministic n8n checks, and decides whether a fix is required."),
+    (['done'], 240, "## Show tested code\n\nDisplays the successfully tested code when the first generated version is considered ready."),
+    (['fixer', 'extract2'], 416, "## Fix failing cases\n\nSends failing cases to a fixer agent and extracts the corrected code from its response."),
+    (['retester', 'report2', 'done2'], 640, "## Retest fixed code\n\nRetests the corrected code, checks the final report, and shows the fixed result to the user."),
+]
+blob = json.dumps(nodes)
+for a, b in RENAME.items():
+    blob = blob.replace(json.dumps(a)[1:-1], json.dumps(b)[1:-1]) if False else blob.replace("'" + a + "'", "'" + b + "'").replace('"name": "' + a + '"', '"name": "' + b + '"')
+nodes = json.loads(blob)
+nodes = [n for n in nodes if not (n['type'] == 'n8n-nodes-base.stickyNote' and n['id'] != 'sticky-overview')]
+for n in nodes:
+    if n['id'] in POS: n['position'] = POS[n['id']]
+    if n['id'] == 'sticky-overview':
+        n['position'] = [272, -400]; n['parameters']['width'] = 480; n['parameters']['height'] = 1408
+for k, (ids, w, text) in enumerate(SECTIONS, start=1):
+    ys = [POS[i][1] for i in ids]; xs = [POS[i][0] for i in ids]
+    head = 240 if w <= 240 else 180   # narrow stickies wrap to more lines
+    top = min(ys) - head
+    nodes.append({'id': f'sticky-s{k}', 'name': f'Sticky Note{k}', 'type': 'n8n-nodes-base.stickyNote', 'typeVersion': 1,
+                  'position': [min(xs) - 48, top],
+                  'parameters': {'color': 7, 'width': w, 'height': max(ys) + 96 + 48 - top, 'content': text}})
+connections = {RENAME.get(src, src): {'main': [[{**t, 'node': RENAME.get(t['node'], t['node'])} for t in out] for out in c['main']]}
+               for src, c in connections.items()}
 
 wf = {
     'name': 'Build a tested n8n Code node from plain English with Amazon Bedrock AgentCore',
