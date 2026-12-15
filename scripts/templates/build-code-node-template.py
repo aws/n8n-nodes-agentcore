@@ -241,10 +241,12 @@ The form collects your request, sample items and the Code node mode, and invalid
 ### Setup steps
 - Install the verified community node @aws/n8n-nodes-agentcore, version 0.5.1 or later.
 - Create an Amazon Bedrock AgentCore API credential with AWS keys, a Region and an execution role ARN (see the node README for the IAM policy), and select it on both agent nodes.
-- Optional: change the model in Set Agent Settings.
 - Open the form URL and submit a request.
 
-The sandbox runs JavaScript on Deno, which is close to but not identical to the Node.js runtime n8n uses. The first run takes a few minutes while AgentCore creates the agent; later runs take about a minute."""
+### Customization
+Change the model in Set Agent Settings, or add your own checks to the tester's system prompt.
+
+The sandbox runs JavaScript on Deno, which is close to but not identical to the Node.js runtime n8n uses. The first run takes a few minutes while AgentCore creates the agent; later runs take one to three minutes. Tested with n8n 2.35.5 and node 0.5.1."""
 
 INPUT_NOTE = """## Collect and check the request
 The form takes the request, sample items as a JSON array, and the Code node mode. Invalid input goes straight back to the person with the reason, so no agent time is spent on it."""

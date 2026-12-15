@@ -165,7 +165,10 @@ For each product, an Amazon Bedrock AgentCore agent searches with AgentCore web 
 - Paste it into webSearchGatewayArn in Set Search Settings.
 - Open the form URL, enter up to five products and pick a model.
 
-Each product takes about one to three minutes. The first run also creates the agent, which adds a few minutes. AgentCore web search includes free monthly queries; see AgentCore pricing."""
+### Customization
+Add agencies to officialDomains and to the agent's system prompt, change lookbackMonths, or send the report to Slack or email instead of the form page.
+
+Each product takes about one minute. The first run also creates the agent, which adds a few minutes. AgentCore web search includes free monthly queries; see AgentCore pricing. Tested with n8n 2.35.5 and node 0.5.1."""
 
 INPUT_NOTE = """## Collect products and check setup
 The form takes up to five products and a model. A missing gateway ARN or an empty list is reported back before any agent runs."""
