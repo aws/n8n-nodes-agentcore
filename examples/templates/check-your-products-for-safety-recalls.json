@@ -7,18 +7,18 @@
       "type": "n8n-nodes-base.stickyNote",
       "typeVersion": 1,
       "position": [
-        -80,
-        -360
+        272,
+        -176
       ],
       "parameters": {
-        "width": 760,
-        "height": 820,
-        "content": "## Check your products for US safety recalls with Amazon Bedrock AgentCore web search\n\nEnter the products you sell or use and get a recall report built only from official US agency notices, with a source link for every recall.\n\n### How it works\nFor each product, an Amazon Bedrock AgentCore agent searches with AgentCore web search, opens the likely recall notices in a real cloud browser, and confirms the brand and model before reporting anything. Web search queries are served entirely inside AWS and are not sent to a third-party search engine. n8n then keeps only recalls whose source is an official agency site (CPSC, FDA, NHTSA or FSIS) and that have a date and hazard, and shows how many results it dropped.\n\n### Setup steps\n- Install the verified community node @aws/n8n-nodes-agentcore, version 0.5.1 or later, and create an Amazon Bedrock AgentCore API credential (AWS keys, Region, execution role ARN).\n- Create a web search gateway: deploy agentcore-web-search-gateway.yaml from the node's GitHub repository (examples/templates) with CloudFormation, entering your execution role name. Copy the GatewayArn output.\n- Paste it into webSearchGatewayArn in Set Search Settings.\n- Open the form URL, enter up to five products and pick a model.\n\n### Customization\nAdd agencies to officialDomains and to the agent's system prompt, change lookbackMonths, or send the report to Slack or email instead of the form page.\n\nEach product takes about one minute. The first run also creates the agent, which adds a few minutes. AgentCore web search includes free monthly queries; see AgentCore pricing. Tested with n8n 2.35.5 and node 0.5.1."
+        "width": 480,
+        "height": 1328,
+        "content": "## Check your products for US safety recalls with Amazon Bedrock AgentCore web search\n\nEnter the products you sell or use and get a recall report built only from official US agency notices, with a source link for every recall.\n\n### How it works\nFor each product, an Amazon Bedrock AgentCore agent searches with AgentCore web search, opens the likely recall notices in a real cloud browser, and confirms the brand and model before reporting anything. Web search queries are served entirely inside AWS and are not sent to a third-party search engine. n8n then keeps only recalls whose source is an official agency site (CPSC, FDA, NHTSA or FSIS) and that have a date and hazard, and shows how many results it dropped.\n\n### Setup steps\n- Install the verified community node @aws/n8n-nodes-agentcore, version 0.5.1 or later, and create an Amazon Bedrock AgentCore API credential (AWS keys, Region, execution role ARN).\n- Create a web search gateway: deploy agentcore-web-search-gateway.yaml from the node's GitHub repository (examples/templates) with CloudFormation, entering your execution role name. Copy the GatewayArn output.\n- Paste it into webSearchGatewayArn in Set Recall Search Parameters.\n- Open the form URL, enter up to five products and pick a model.\n\n### Customization\nAdd agencies to officialDomains and to the agent's system prompt, change lookbackMonths, or send the report to Slack or email instead of the form page.\n\nEach product takes about one minute. The first run also creates the agent, which adds a few minutes. AgentCore web search includes free monthly queries; see AgentCore pricing. Tested with n8n 2.35.5 and node 0.5.1."
       }
     },
     {
       "id": "form",
-      "name": "When Product List Is Submitted",
+      "name": "When Product List Submitted",
       "type": "n8n-nodes-base.formTrigger",
       "typeVersion": 2.6,
       "position": [
@@ -64,7 +64,7 @@
     },
     {
       "id": "settings",
-      "name": "Set Search Settings",
+      "name": "Set Recall Search Parameters",
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
@@ -111,7 +111,7 @@
     },
     {
       "id": "prepare",
-      "name": "Prepare Product Checks",
+      "name": "Prepare Product List for Check",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
@@ -119,12 +119,12 @@
         60
       ],
       "parameters": {
-        "jsCode": "// Checks the settings and turns the product list into one item per product.\nconst form = $('When Product List Is Submitted').first().json;\nconst s = $('Set Search Settings').first().json;\nconst models = {\n  'Claude Sonnet 5 (recommended)': 'global.anthropic.claude-sonnet-5',\n  'Claude Haiku 5.5 (faster, lower cost)': 'global.anthropic.claude-haiku-5-5',\n};\nconst products = String(form.products || '')\n  .split('\\n').map((p) => p.trim()).filter(Boolean);\nlet problem = '';\nif (!/^arn:aws[a-z-]*:bedrock-agentcore:[a-z0-9-]+:\\d{12}:gateway\\/.+/.test(s.webSearchGatewayArn || ''))\n  problem = 'Set webSearchGatewayArn in Set Search Settings to your web search gateway ARN (see the setup steps).';\nelse if (products.length === 0) problem = 'Enter at least one product, one per line.';\nelse if (products.length > s.maxProducts) problem = `Enter ${s.maxProducts} products or fewer per run.`;\nconst modelId = models[form.model] || models['Claude Sonnet 5 (recommended)'];\nif (problem) return [{ json: { valid: false, problem } }];\nreturn products.map((product) => ({ json: { valid: true, product, modelId, ...s } }));"
+        "jsCode": "// Checks the settings and turns the product list into one item per product.\nconst form = $('When Product List Submitted').first().json;\nconst s = $('Set Recall Search Parameters').first().json;\nconst models = {\n  'Claude Sonnet 5 (recommended)': 'global.anthropic.claude-sonnet-5',\n  'Claude Haiku 5.5 (faster, lower cost)': 'global.anthropic.claude-haiku-5-5',\n};\nconst products = String(form.products || '')\n  .split('\\n').map((p) => p.trim()).filter(Boolean);\nlet problem = '';\nif (!/^arn:aws[a-z-]*:bedrock-agentcore:[a-z0-9-]+:\\d{12}:gateway\\/.+/.test(s.webSearchGatewayArn || ''))\n  problem = 'Set webSearchGatewayArn in Set Recall Search Parameters to your web search gateway ARN (see the setup steps).';\nelse if (products.length === 0) problem = 'Enter at least one product, one per line.';\nelse if (products.length > s.maxProducts) problem = `Enter ${s.maxProducts} products or fewer per run.`;\nconst modelId = models[form.model] || models['Claude Sonnet 5 (recommended)'];\nif (problem) return [{ json: { valid: false, problem } }];\nreturn products.map((product) => ({ json: { valid: true, product, modelId, ...s } }));"
       }
     },
     {
       "id": "ifvalid",
-      "name": "Is Setup Valid?",
+      "name": "Check Setup Validity",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
       "position": [
@@ -158,7 +158,7 @@
     },
     {
       "id": "agent",
-      "name": "Search Official Recall Notices",
+      "name": "Execute Recall Notice Search",
       "type": "@aws/n8n-nodes-agentcore.agentCoreHarness",
       "typeVersion": 3,
       "position": [
@@ -205,7 +205,7 @@
     },
     {
       "id": "report",
-      "name": "Keep Official Recalls Only",
+      "name": "Filter and Build Recall Report",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
@@ -213,12 +213,12 @@
         -40
       ],
       "parameters": {
-        "jsCode": "// Keeps only recalls an official agency page backs, and builds the report.\nconst settings = $('Set Search Settings').first().json;\nconst official = settings.officialDomains.split(',').map((d) => d.trim().toLowerCase()).filter(Boolean);\nconst products = $('Prepare Product Checks').all().map((i) => i.json.product);\nconst cutoff = new Date();\ncutoff.setMonth(cutoff.getMonth() - settings.lookbackMonths);\n\n// The Code node sandbox has no URL global, so read the host with a regex.\nconst isOfficial = (url) => {\n  const m = /^https:\\/\\/([^/?#:]+)/i.exec(String(url || ''));\n  if (!m) return false;\n  const host = m[1].toLowerCase();\n  return official.some((d) => host === d || host.endsWith('.' + d));\n};\nconst parse = (text) => {\n  // Models sometimes wrap JSON in reasoning, prose or code fences: take the last\n  // span from a \"[\" to the final \"]\" that parses as a JSON array.\n  const t = String(text || '');\n  const end = t.lastIndexOf(']');\n  for (let i = t.lastIndexOf('[', end); i >= 0; i = t.lastIndexOf('[', i - 1)) {\n    try { const v = JSON.parse(t.slice(i, end + 1)); if (Array.isArray(v)) return v; } catch (e) { /* keep looking */ }\n    if (i === 0) break;\n  }\n  return null;\n};\n\nconst results = $input.all().map((item, idx) => {\n  const product = products[idx];\n  if (item.json.error) return { product, status: 'error', note: 'The agent call failed: ' + (item.json.error.message || item.json.error), recalls: [], dropped: 0 };\n  const list = parse(item.json.response);\n  if (!Array.isArray(list)) return { product, status: 'error', note: 'The agent did not return a JSON list.', recalls: [], dropped: 0 };\n  const kept = [];\n  let dropped = 0;\n  for (const r of list) {\n    const date = new Date(r?.recallDate);\n    const ok = r && isOfficial(r.url) && !isNaN(date) && r.title && r.hazard;\n    if (!ok) { dropped++; continue; }\n    if (date < cutoff) continue;\n    kept.push(r);\n  }\n  return { product, status: kept.length ? 'recalled' : 'clear', note: '', recalls: kept, dropped };\n});\n\nconst esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\nconst icon = { recalled: '⚠️ Recall found', clear: '✅ No recall found', error: '❓ Check manually' };\nconst sections = results.map((r) => `<h3>${esc(r.product)}: ${icon[r.status]}</h3>` +\n  (r.note ? `<p>${esc(r.note)}</p>` : '') +\n  r.recalls.map((x) => `<p><b>${esc(x.recallDate)} (${esc(x.agency)})</b> ${esc(x.title)}<br>Hazard: ${esc(x.hazard)}<br>Remedy: ${esc(x.remedy)}<br>Source: <a href=\"${esc(x.url)}\">${esc(x.url)}</a></p>`).join('') +\n  (r.dropped ? `<p><i>${r.dropped} result(s) dropped because they were not on an official agency site or lacked a date.</i></p>` : '')).join('');\nconst html = `<h2>Recall check (last ${settings.lookbackMonths} months)</h2>${sections}\n<p style=\"font-size:12px\">Sources are official agency pages found with AgentCore web search. \"No recall found\" means none was confirmed, not a guarantee.</p>`;\nreturn [{ json: { results, html } }];"
+        "jsCode": "// Keeps only recalls an official agency page backs, and builds the report.\nconst settings = $('Set Recall Search Parameters').first().json;\nconst official = settings.officialDomains.split(',').map((d) => d.trim().toLowerCase()).filter(Boolean);\nconst products = $('Prepare Product List for Check').all().map((i) => i.json.product);\nconst cutoff = new Date();\ncutoff.setMonth(cutoff.getMonth() - settings.lookbackMonths);\n\n// The Code node sandbox has no URL global, so read the host with a regex.\nconst isOfficial = (url) => {\n  const m = /^https:\\/\\/([^/?#:]+)/i.exec(String(url || ''));\n  if (!m) return false;\n  const host = m[1].toLowerCase();\n  return official.some((d) => host === d || host.endsWith('.' + d));\n};\nconst parse = (text) => {\n  // Models sometimes wrap JSON in reasoning, prose or code fences: take the last\n  // span from a \"[\" to the final \"]\" that parses as a JSON array.\n  const t = String(text || '');\n  const end = t.lastIndexOf(']');\n  for (let i = t.lastIndexOf('[', end); i >= 0; i = t.lastIndexOf('[', i - 1)) {\n    try { const v = JSON.parse(t.slice(i, end + 1)); if (Array.isArray(v)) return v; } catch (e) { /* keep looking */ }\n    if (i === 0) break;\n  }\n  return null;\n};\n\nconst results = $input.all().map((item, idx) => {\n  const product = products[idx];\n  if (item.json.error) return { product, status: 'error', note: 'The agent call failed: ' + (item.json.error.message || item.json.error), recalls: [], dropped: 0 };\n  const list = parse(item.json.response);\n  if (!Array.isArray(list)) return { product, status: 'error', note: 'The agent did not return a JSON list.', recalls: [], dropped: 0 };\n  const kept = [];\n  let dropped = 0;\n  for (const r of list) {\n    const date = new Date(r?.recallDate);\n    const ok = r && isOfficial(r.url) && !isNaN(date) && r.title && r.hazard;\n    if (!ok) { dropped++; continue; }\n    if (date < cutoff) continue;\n    kept.push(r);\n  }\n  return { product, status: kept.length ? 'recalled' : 'clear', note: '', recalls: kept, dropped };\n});\n\nconst esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\nconst icon = { recalled: '⚠️ Recall found', clear: '✅ No recall found', error: '❓ Check manually' };\nconst sections = results.map((r) => `<h3>${esc(r.product)}: ${icon[r.status]}</h3>` +\n  (r.note ? `<p>${esc(r.note)}</p>` : '') +\n  r.recalls.map((x) => `<p><b>${esc(x.recallDate)} (${esc(x.agency)})</b> ${esc(x.title)}<br>Hazard: ${esc(x.hazard)}<br>Remedy: ${esc(x.remedy)}<br>Source: <a href=\"${esc(x.url)}\">${esc(x.url)}</a></p>`).join('') +\n  (r.dropped ? `<p><i>${r.dropped} result(s) dropped because they were not on an official agency site or lacked a date.</i></p>` : '')).join('');\nconst html = `<h2>Recall check (last ${settings.lookbackMonths} months)</h2>${sections}\n<p style=\"font-size:12px\">Sources are official agency pages found with AgentCore web search. \"No recall found\" means none was confirmed, not a guarantee.</p>`;\nreturn [{ json: { results, html } }];"
       }
     },
     {
       "id": "done",
-      "name": "Show Recall Report",
+      "name": "Display Recall Report",
       "type": "n8n-nodes-base.form",
       "typeVersion": 2.5,
       "position": [
@@ -233,12 +233,12 @@
     },
     {
       "id": "bad",
-      "name": "Show Setup Problem",
+      "name": "Display Setup Issue",
       "type": "n8n-nodes-base.form",
       "typeVersion": 2.5,
       "position": [
-        1800,
-        200
+        1808,
+        400
       ],
       "parameters": {
         "operation": "completion",
@@ -252,14 +252,14 @@
       "type": "n8n-nodes-base.stickyNote",
       "typeVersion": 1,
       "position": [
-        840,
-        -200
+        832,
+        -80
       ],
       "parameters": {
         "color": 7,
-        "width": 860,
-        "height": 560,
-        "content": "## Collect products and check setup\nThe form takes up to five products and a model. A missing gateway ARN or an empty list is reported back before any agent runs."
+        "width": 848,
+        "height": 304,
+        "content": "## Collect and validate input\n\nReceives the product list, applies search configuration, converts the list into per-product checks, and branches based on whether the setup is valid."
       }
     },
     {
@@ -268,85 +268,101 @@
       "type": "n8n-nodes-base.stickyNote",
       "typeVersion": 1,
       "position": [
-        1740,
-        -200
+        1760,
+        -176
       ],
       "parameters": {
         "color": 7,
-        "width": 680,
-        "height": 340,
-        "content": "## Search, confirm and filter\nOne agent call per product, using only web search and the browser. n8n drops anything not on an official agency site."
+        "width": 640,
+        "height": 304,
+        "content": "## Search and report recalls\n\nRuns the official recall search through Amazon Bedrock AgentCore, filters results to agency-backed recalls, and displays the final recall report."
+      }
+    },
+    {
+      "id": "sticky-error",
+      "name": "Sticky Note3",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1760,
+        160
+      ],
+      "parameters": {
+        "color": 7,
+        "width": 240,
+        "height": 420,
+        "content": "## Show setup error\n\nDisplays a setup problem message when required configuration is missing or invalid."
       }
     }
   ],
   "connections": {
-    "When Product List Is Submitted": {
+    "When Product List Submitted": {
       "main": [
         [
           {
-            "node": "Set Search Settings",
+            "node": "Set Recall Search Parameters",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Set Search Settings": {
+    "Set Recall Search Parameters": {
       "main": [
         [
           {
-            "node": "Prepare Product Checks",
+            "node": "Prepare Product List for Check",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Prepare Product Checks": {
+    "Prepare Product List for Check": {
       "main": [
         [
           {
-            "node": "Is Setup Valid?",
+            "node": "Check Setup Validity",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Is Setup Valid?": {
+    "Check Setup Validity": {
       "main": [
         [
           {
-            "node": "Search Official Recall Notices",
+            "node": "Execute Recall Notice Search",
             "type": "main",
             "index": 0
           }
         ],
         [
           {
-            "node": "Show Setup Problem",
+            "node": "Display Setup Issue",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Search Official Recall Notices": {
+    "Execute Recall Notice Search": {
       "main": [
         [
           {
-            "node": "Keep Official Recalls Only",
+            "node": "Filter and Build Recall Report",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Keep Official Recalls Only": {
+    "Filter and Build Recall Report": {
       "main": [
         [
           {
-            "node": "Show Recall Report",
+            "node": "Display Recall Report",
             "type": "main",
             "index": 0
           }

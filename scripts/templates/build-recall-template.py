@@ -21,8 +21,8 @@ Reply with only a JSON array and nothing else. Each element:
 Return [] if you find no confirmed recall. Never guess a date, hazard or URL."""
 
 PREPARE_JS = r"""// Checks the settings and turns the product list into one item per product.
-const form = $('When Product List Is Submitted').first().json;
-const s = $('Set Search Settings').first().json;
+const form = $('When Product List Submitted').first().json;
+const s = $('Set Recall Search Parameters').first().json;
 const models = {
   'Claude Sonnet 5 (recommended)': 'global.anthropic.claude-sonnet-5',
   'Claude Haiku 5.5 (faster, lower cost)': 'global.anthropic.claude-haiku-5-5',
@@ -31,7 +31,7 @@ const products = String(form.products || '')
   .split('\n').map((p) => p.trim()).filter(Boolean);
 let problem = '';
 if (!/^arn:aws[a-z-]*:bedrock-agentcore:[a-z0-9-]+:\d{12}:gateway\/.+/.test(s.webSearchGatewayArn || ''))
-  problem = 'Set webSearchGatewayArn in Set Search Settings to your web search gateway ARN (see the setup steps).';
+  problem = 'Set webSearchGatewayArn in Set Recall Search Parameters to your web search gateway ARN (see the setup steps).';
 else if (products.length === 0) problem = 'Enter at least one product, one per line.';
 else if (products.length > s.maxProducts) problem = `Enter ${s.maxProducts} products or fewer per run.`;
 const modelId = models[form.model] || models['Claude Sonnet 5 (recommended)'];
@@ -39,9 +39,9 @@ if (problem) return [{ json: { valid: false, problem } }];
 return products.map((product) => ({ json: { valid: true, product, modelId, ...s } }));"""
 
 REPORT_JS = r"""// Keeps only recalls an official agency page backs, and builds the report.
-const settings = $('Set Search Settings').first().json;
+const settings = $('Set Recall Search Parameters').first().json;
 const official = settings.officialDomains.split(',').map((d) => d.trim().toLowerCase()).filter(Boolean);
-const products = $('Prepare Product Checks').all().map((i) => i.json.product);
+const products = $('Prepare Product List for Check').all().map((i) => i.json.product);
 const cutoff = new Date();
 cutoff.setMonth(cutoff.getMonth() - settings.lookbackMonths);
 
@@ -92,9 +92,9 @@ const html = `<h2>Recall check (last ${settings.lookbackMonths} months)</h2>${se
 return [{ json: { results, html } }];"""
 
 nodes = [
-    {'id': 'sticky-overview', 'name': 'Sticky Note', 'type': 'n8n-nodes-base.stickyNote', 'typeVersion': 1, 'position': [-80, -360],
-     'parameters': {'width': 760, 'height': 820, 'content': ''}},
-    {'id': 'form', 'name': 'When Product List Is Submitted', 'type': 'n8n-nodes-base.formTrigger', 'typeVersion': 2.6, 'position': [880, 60],
+    {'id': 'sticky-overview', 'name': 'Sticky Note', 'type': 'n8n-nodes-base.stickyNote', 'typeVersion': 1, 'position': [272, -176],
+     'parameters': {'width': 480, 'height': 1328, 'content': ''}},
+    {'id': 'form', 'name': 'When Product List Submitted', 'type': 'n8n-nodes-base.formTrigger', 'typeVersion': 2.6, 'position': [880, 60],
      'webhookId': '2b7d0e64-8f2a-4b0e-9c1d-3a5f7e9b1c22',
      'parameters': {
          'formTitle': 'Check products for US safety recalls',
@@ -108,7 +108,7 @@ nodes = [
          'responseMode': 'lastNode',
          'options': {'path': 'check-product-recalls'},
      }},
-    {'id': 'settings', 'name': 'Set Search Settings', 'type': 'n8n-nodes-base.set', 'typeVersion': 3.4, 'position': [1100, 60],
+    {'id': 'settings', 'name': 'Set Recall Search Parameters', 'type': 'n8n-nodes-base.set', 'typeVersion': 3.4, 'position': [1100, 60],
      'parameters': {'assignments': {'assignments': [
          {'id': 'b1', 'name': 'webSearchGatewayArn', 'value': 'REPLACE_WITH_YOUR_WEB_SEARCH_GATEWAY_ARN', 'type': 'string'},
          {'id': 'b2', 'name': 'agentName', 'value': 'recall_checker', 'type': 'string'},
@@ -116,13 +116,13 @@ nodes = [
          {'id': 'b4', 'name': 'lookbackMonths', 'value': 24, 'type': 'number'},
          {'id': 'b5', 'name': 'maxProducts', 'value': 5, 'type': 'number'},
      ]}, 'options': {}}},
-    {'id': 'prepare', 'name': 'Prepare Product Checks', 'type': 'n8n-nodes-base.code', 'typeVersion': 2, 'position': [1320, 60],
+    {'id': 'prepare', 'name': 'Prepare Product List for Check', 'type': 'n8n-nodes-base.code', 'typeVersion': 2, 'position': [1320, 60],
      'parameters': {'jsCode': PREPARE_JS}},
-    {'id': 'ifvalid', 'name': 'Is Setup Valid?', 'type': 'n8n-nodes-base.if', 'typeVersion': 2.2, 'position': [1540, 60],
+    {'id': 'ifvalid', 'name': 'Check Setup Validity', 'type': 'n8n-nodes-base.if', 'typeVersion': 2.2, 'position': [1540, 60],
      'parameters': {'conditions': {'options': {'caseSensitive': True, 'leftValue': '', 'typeValidation': 'strict', 'version': 2},
                                    'conditions': [{'id': 'c1', 'leftValue': '={{ $json.valid }}', 'rightValue': '', 'operator': {'type': 'boolean', 'operation': 'true', 'singleValue': True}}],
                                    'combinator': 'and'}, 'options': {}}},
-    {'id': 'agent', 'name': 'Search Official Recall Notices', 'type': '@aws/n8n-nodes-agentcore.agentCoreHarness', 'typeVersion': 3, 'position': [1800, -40],
+    {'id': 'agent', 'name': 'Execute Recall Notice Search', 'type': '@aws/n8n-nodes-agentcore.agentCoreHarness', 'typeVersion': 3, 'position': [1800, -40],
      'onError': 'continueRegularOutput',
      'parameters': {
          'agentName': '={{ $json.agentName }}',
@@ -139,17 +139,19 @@ nodes = [
          'provisioningOptions': {'memoryMode': 'disabled'},
      },
      'credentials': CRED},
-    {'id': 'report', 'name': 'Keep Official Recalls Only', 'type': 'n8n-nodes-base.code', 'typeVersion': 2, 'position': [2020, -40],
+    {'id': 'report', 'name': 'Filter and Build Recall Report', 'type': 'n8n-nodes-base.code', 'typeVersion': 2, 'position': [2020, -40],
      'parameters': {'jsCode': REPORT_JS}},
-    {'id': 'done', 'name': 'Show Recall Report', 'type': 'n8n-nodes-base.form', 'typeVersion': 2.5, 'position': [2240, -40],
+    {'id': 'done', 'name': 'Display Recall Report', 'type': 'n8n-nodes-base.form', 'typeVersion': 2.5, 'position': [2240, -40],
      'parameters': {'operation': 'completion', 'respondWith': 'showText', 'responseText': '={{ $json.html }}'}},
-    {'id': 'bad', 'name': 'Show Setup Problem', 'type': 'n8n-nodes-base.form', 'typeVersion': 2.5, 'position': [1800, 200],
+    {'id': 'bad', 'name': 'Display Setup Issue', 'type': 'n8n-nodes-base.form', 'typeVersion': 2.5, 'position': [1808, 400],
      'parameters': {'operation': 'completion', 'respondWith': 'showText',
                     'responseText': '=<h2>Please fix the setup</h2><p>{{ $json.problem }}</p>'}},
-    {'id': 'sticky-input', 'name': 'Sticky Note1', 'type': 'n8n-nodes-base.stickyNote', 'typeVersion': 1, 'position': [840, -200],
-     'parameters': {'color': 7, 'width': 860, 'height': 560, 'content': ''}},
-    {'id': 'sticky-agent', 'name': 'Sticky Note2', 'type': 'n8n-nodes-base.stickyNote', 'typeVersion': 1, 'position': [1740, -200],
-     'parameters': {'color': 7, 'width': 680, 'height': 340, 'content': ''}},
+    {'id': 'sticky-input', 'name': 'Sticky Note1', 'type': 'n8n-nodes-base.stickyNote', 'typeVersion': 1, 'position': [832, -80],
+     'parameters': {'color': 7, 'width': 848, 'height': 304, 'content': ''}},
+    {'id': 'sticky-agent', 'name': 'Sticky Note2', 'type': 'n8n-nodes-base.stickyNote', 'typeVersion': 1, 'position': [1760, -176],
+     'parameters': {'color': 7, 'width': 640, 'height': 304, 'content': ''}},
+    {'id': 'sticky-error', 'name': 'Sticky Note3', 'type': 'n8n-nodes-base.stickyNote', 'typeVersion': 1, 'position': [1760, 160],
+     'parameters': {'color': 7, 'width': 240, 'height': 420, 'content': ''}},
 ]
 
 OVERVIEW = f"""## {WORKFLOW_NAME}
@@ -162,7 +164,7 @@ For each product, an Amazon Bedrock AgentCore agent searches with AgentCore web 
 ### Setup steps
 - Install the verified community node @aws/n8n-nodes-agentcore, version 0.5.1 or later, and create an Amazon Bedrock AgentCore API credential (AWS keys, Region, execution role ARN).
 - Create a web search gateway: deploy agentcore-web-search-gateway.yaml from the node's GitHub repository (examples/templates) with CloudFormation, entering your execution role name. Copy the GatewayArn output.
-- Paste it into webSearchGatewayArn in Set Search Settings.
+- Paste it into webSearchGatewayArn in Set Recall Search Parameters.
 - Open the form URL, enter up to five products and pick a model.
 
 ### Customization
@@ -170,25 +172,32 @@ Add agencies to officialDomains and to the agent's system prompt, change lookbac
 
 Each product takes about one minute. The first run also creates the agent, which adds a few minutes. AgentCore web search includes free monthly queries; see AgentCore pricing. Tested with n8n 2.35.5 and node 0.5.1."""
 
-INPUT_NOTE = """## Collect products and check setup
-The form takes up to five products and a model. A missing gateway ARN or an empty list is reported back before any agent runs."""
+INPUT_NOTE = """## Collect and validate input
 
-AGENT_NOTE = """## Search, confirm and filter
-One agent call per product, using only web search and the browser. n8n drops anything not on an official agency site."""
+Receives the product list, applies search configuration, converts the list into per-product checks, and branches based on whether the setup is valid."""
+
+AGENT_NOTE = """## Search and report recalls
+
+Runs the official recall search through Amazon Bedrock AgentCore, filters results to agency-backed recalls, and displays the final recall report."""
+
+ERROR_NOTE = """## Show setup error
+
+Displays a setup problem message when required configuration is missing or invalid."""
 
 for n in nodes:
     if n['id'] == 'sticky-overview': n['parameters']['content'] = OVERVIEW
     if n['id'] == 'sticky-input': n['parameters']['content'] = INPUT_NOTE
     if n['id'] == 'sticky-agent': n['parameters']['content'] = AGENT_NOTE
+    if n['id'] == 'sticky-error': n['parameters']['content'] = ERROR_NOTE
 
 connections = {
-    'When Product List Is Submitted': {'main': [[{'node': 'Set Search Settings', 'type': 'main', 'index': 0}]]},
-    'Set Search Settings': {'main': [[{'node': 'Prepare Product Checks', 'type': 'main', 'index': 0}]]},
-    'Prepare Product Checks': {'main': [[{'node': 'Is Setup Valid?', 'type': 'main', 'index': 0}]]},
-    'Is Setup Valid?': {'main': [[{'node': 'Search Official Recall Notices', 'type': 'main', 'index': 0}],
-                                 [{'node': 'Show Setup Problem', 'type': 'main', 'index': 0}]]},
-    'Search Official Recall Notices': {'main': [[{'node': 'Keep Official Recalls Only', 'type': 'main', 'index': 0}]]},
-    'Keep Official Recalls Only': {'main': [[{'node': 'Show Recall Report', 'type': 'main', 'index': 0}]]},
+    'When Product List Submitted': {'main': [[{'node': 'Set Recall Search Parameters', 'type': 'main', 'index': 0}]]},
+    'Set Recall Search Parameters': {'main': [[{'node': 'Prepare Product List for Check', 'type': 'main', 'index': 0}]]},
+    'Prepare Product List for Check': {'main': [[{'node': 'Check Setup Validity', 'type': 'main', 'index': 0}]]},
+    'Check Setup Validity': {'main': [[{'node': 'Execute Recall Notice Search', 'type': 'main', 'index': 0}],
+                                 [{'node': 'Display Setup Issue', 'type': 'main', 'index': 0}]]},
+    'Execute Recall Notice Search': {'main': [[{'node': 'Filter and Build Recall Report', 'type': 'main', 'index': 0}]]},
+    'Filter and Build Recall Report': {'main': [[{'node': 'Display Recall Report', 'type': 'main', 'index': 0}]]},
 }
 
 wf = {
