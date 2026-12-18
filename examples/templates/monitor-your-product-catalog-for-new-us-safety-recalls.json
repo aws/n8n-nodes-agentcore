@@ -1,0 +1,830 @@
+{
+  "name": "Monitor your product catalog for new US safety recalls with Amazon Bedrock AgentCore",
+  "nodes": [
+    {
+      "id": "sticky-overview",
+      "name": "Sticky Note",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        140,
+        -360
+      ],
+      "parameters": {
+        "width": 480,
+        "height": 1240,
+        "content": "## Monitor your product catalog for new US safety recalls with Amazon Bedrock AgentCore\n\nEvery week, check the products you sell against official US recall notices and get one email that lists only recalls you have not been told about yet.\n\n### How it works\nEach product in a data table is searched with Amazon Bedrock AgentCore Web Search, restricted to cpsc.gov, fda.gov, nhtsa.gov and fsis.usda.gov and to the lookback window, so only official agency pages come back. Searches go to AWS's own web search service, signed with your AWS credentials, with no third-party search vendor or API key. Products with candidate notices go to an AgentCore agent that opens each notice in a real cloud browser and confirms the brand and model. n8n keeps recalls backed by an official page, skips any already reported, emails the new ones with their source links, and records them so you are not alerted twice.\n\n### Setup steps\n- Install the verified community node @aws/n8n-nodes-agentcore (0.5.1 or later) and create an Amazon Bedrock AgentCore API credential.\n- Create an AWS credential whose IAM user or role can call bedrock-agentcore:InvokeWebSearch, and select it on Search Official Recall Sites.\n- Connect Gmail on Email Recall Alert and set alertEmail in Set Monitor Settings.\n- Run the workflow once to create the data tables, add products to Recall monitor products (column product, for example DREO space heater DR-HSH015), then activate it.\n\n### Customization\nChange the schedule, lookbackMonths or officialDomains, or replace the Gmail node with Slack or Send Email.\n\nAgentCore Web Search includes free monthly queries; see AgentCore pricing. Tested with n8n 2.35.5 and node 0.5.1."
+      }
+    },
+    {
+      "id": "trigger",
+      "name": "Every Monday Morning",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        720,
+        200
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "weeks",
+              "triggerAtDay": [
+                1
+              ],
+              "triggerAtHour": 8
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "settings",
+      "name": "Set Monitor Settings",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        940,
+        200
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "s1",
+              "name": "alertEmail",
+              "value": "REPLACE_WITH_ALERT_EMAIL",
+              "type": "string"
+            },
+            {
+              "id": "s2",
+              "name": "awsRegion",
+              "value": "us-west-2",
+              "type": "string"
+            },
+            {
+              "id": "s3",
+              "name": "officialDomains",
+              "value": "cpsc.gov,fda.gov,nhtsa.gov,fsis.usda.gov",
+              "type": "string"
+            },
+            {
+              "id": "s4",
+              "name": "lookbackMonths",
+              "value": 12,
+              "type": "number"
+            },
+            {
+              "id": "s5",
+              "name": "maxProducts",
+              "value": 25,
+              "type": "number"
+            },
+            {
+              "id": "s6",
+              "name": "agentName",
+              "value": "recall_monitor",
+              "type": "string"
+            },
+            {
+              "id": "s7",
+              "name": "modelId",
+              "value": "global.anthropic.claude-sonnet-5",
+              "type": "string"
+            },
+            {
+              "id": "s8",
+              "name": "productsTable",
+              "value": "Recall monitor products",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "mkproducts",
+      "name": "Create Products Table If Missing",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        1160,
+        200
+      ],
+      "parameters": {
+        "resource": "table",
+        "operation": "create",
+        "tableName": "Recall monitor products",
+        "columns": {
+          "column": [
+            {
+              "name": "product",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {
+          "createIfNotExists": true
+        }
+      }
+    },
+    {
+      "id": "mkalerts",
+      "name": "Create Alerts Table If Missing",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        1380,
+        200
+      ],
+      "parameters": {
+        "resource": "table",
+        "operation": "create",
+        "tableName": "Recall monitor alerts sent",
+        "columns": {
+          "column": [
+            {
+              "name": "recallUrl",
+              "type": "string"
+            },
+            {
+              "name": "product",
+              "type": "string"
+            },
+            {
+              "name": "recallDate",
+              "type": "string"
+            },
+            {
+              "name": "title",
+              "type": "string"
+            },
+            {
+              "name": "agency",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {
+          "createIfNotExists": true
+        }
+      }
+    },
+    {
+      "id": "loadproducts",
+      "name": "Load Products To Monitor",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        1600,
+        200
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Recall monitor products"
+        },
+        "returnAll": true
+      },
+      "executeOnce": true,
+      "alwaysOutputData": true
+    },
+    {
+      "id": "loadsent",
+      "name": "Load Alerts Already Sent",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        1820,
+        200
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Recall monitor alerts sent"
+        },
+        "returnAll": true
+      },
+      "executeOnce": true,
+      "alwaysOutputData": true
+    },
+    {
+      "id": "build",
+      "name": "Build Search Requests",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2040,
+        200
+      ],
+      "parameters": {
+        "jsCode": "// Checks the settings and builds one web search request per product.\nconst s = $('Set Monitor Settings').first().json;\nconst products = $('Load Products To Monitor').all()\n  .map((i) => String(i.json.product || '').trim())\n  .filter(Boolean);\nconst official = s.officialDomains.split(',').map((d) => d.trim().toLowerCase()).filter(Boolean);\nlet problem = '';\nif (!/^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$/.test(s.alertEmail || '')) problem = 'Set alertEmail in Set Monitor Settings to the address that should get recall alerts.';\nelse if (products.length === 0) problem = `Add products to the \"${s.productsTable}\" data table (one product per row, column \"product\"), then run again.`;\nelse if (products.length > s.maxProducts) problem = `The products table has ${products.length} rows; the limit is ${s.maxProducts}. Raise maxProducts in Set Monitor Settings.`;\nif (problem) return [{ json: { valid: false, problem } }];\n\nconst since = new Date();\nsince.setMonth(since.getMonth() - s.lookbackMonths);\nreturn products.map((product) => ({\n  json: {\n    valid: true,\n    product,\n    searchUrl: `https://bedrock-agentcore.${s.awsRegion}.amazonaws.com/web-search/web-search.v1/invoke`,\n    searchBody: {\n      searchQuery: `${product} recall`.slice(0, 200),\n      maxResults: 10,\n      filters: {\n        domainFilter: { include: official },\n        publishedDateFilter: { publishedAfter: since.toISOString().slice(0, 19) + 'Z' },\n      },\n    },\n  },\n}));"
+      }
+    },
+    {
+      "id": "ifvalid",
+      "name": "Is Setup Valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2260,
+        200
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "ifvalid-c",
+              "leftValue": "={{ $json.valid }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "stop",
+      "name": "Stop With Setup Problem",
+      "type": "n8n-nodes-base.stopAndError",
+      "typeVersion": 1,
+      "position": [
+        2500,
+        460
+      ],
+      "parameters": {
+        "errorMessage": "={{ $json.problem }}"
+      }
+    },
+    {
+      "id": "search",
+      "name": "Search Official Recall Sites",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2500,
+        200
+      ],
+      "onError": "continueRegularOutput",
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $json.searchUrl }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "aws",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.searchBody) }}",
+        "options": {}
+      },
+      "credentials": {
+        "aws": {
+          "id": "REPLACE_WITH_YOUR_AWS_CREDENTIAL_ID",
+          "name": "AWS account"
+        }
+      }
+    },
+    {
+      "id": "pick",
+      "name": "Pick Candidate Notices",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2720,
+        200
+      ],
+      "parameters": {
+        "jsCode": "// Keeps the search results that look like recall notices on an official site.\nconst s = $('Set Monitor Settings').first().json;\nconst official = s.officialDomains.split(',').map((d) => d.trim().toLowerCase()).filter(Boolean);\nconst requests = $('Build Search Requests').all();\n// The Code node sandbox has no URL global, so read the host with a regex.\nconst host = (url) => ((/^https:\\/\\/([^/?#:]+)/i.exec(String(url || '')) || [])[1] || '').toLowerCase();\nconst isOfficial = (url) => official.some((d) => host(url) === d || host(url).endsWith('.' + d));\nconst looksLikeNotice = (r) => /recall|alert|warning|withdraw/i.test(`${r.title} ${r.url}`) && !/search/i.test(r.title || '');\n\nreturn $input.all().map((item, idx) => {\n  const product = requests[idx].json.product;\n  if (item.json.error) {\n    return { json: { product, candidates: [], problem: 'Web search failed: ' + (item.json.error.message || item.json.error) } };\n  }\n  const candidates = (item.json.results || [])\n    .filter((r) => isOfficial(r.url) && looksLikeNotice(r))\n    .slice(0, 5)\n    .map((r) => ({ title: r.title, url: r.url, publishedAt: r.publishedAt || '', snippet: String(r.text || '').slice(0, 300) }));\n  return { json: { product, candidates, problem: '' } };\n});"
+      }
+    },
+    {
+      "id": "ifcand",
+      "name": "Found Possible Recalls?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2940,
+        200
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "ifcand-c",
+              "leftValue": "={{ $json.candidates.length > 0 }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "agent",
+      "name": "Confirm Recalls In Browser",
+      "type": "@aws/n8n-nodes-agentcore.agentCoreHarness",
+      "typeVersion": 3,
+      "position": [
+        3180,
+        80
+      ],
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "agentName": "={{ $('Set Monitor Settings').first().json.agentName }}",
+        "modelId": "={{ $('Set Monitor Settings').first().json.modelId }}",
+        "systemPrompt": "You confirm whether official US recall notices are about a specific product.\n\nYou get a product and a short list of candidate pages from official agency sites (cpsc.gov, fda.gov, nhtsa.gov, fsis.usda.gov). Open each candidate in the browser and read it. A page counts only if it is a recall notice for the same brand and product, and the same model when a model is given. Ignore pages about other products, general category pages and search pages.\n\nReply with only a JSON array and nothing else. Each element:\n{\"recallDate\":\"YYYY-MM-DD\",\"agency\":\"CPSC|FDA|NHTSA|FSIS\",\"title\":\"...\",\"hazard\":\"...\",\"remedy\":\"...\",\"url\":\"https://...\"}\nUse the page's own URL. Return [] if no candidate is a recall notice for this product. Never guess a date, hazard or URL.",
+        "prompt": "=Product: {{ $json.product }}\n\nCandidate pages:\n{{ $json.candidates.map((c, i) => (i + 1) + \". \" + c.title + \" \" + c.url).join(\"\\n\") }}",
+        "sessionId": "={{ 'recall-' + $execution.id + '-' + $itemIndex }}",
+        "addTools": true,
+        "tools": {
+          "tool": [
+            {
+              "type": "agentcore_browser",
+              "name": "browser"
+            }
+          ]
+        },
+        "additionalOptions": {
+          "allowedBuiltInTools": [],
+          "maxIterations": 25,
+          "timeoutSeconds": 600
+        },
+        "provisioningOptions": {
+          "memoryMode": "disabled"
+        }
+      },
+      "credentials": {
+        "agentCoreApi": {
+          "id": "REPLACE_WITH_YOUR_AGENTCORE_CREDENTIAL_ID",
+          "name": "Amazon Bedrock AgentCore API"
+        }
+      }
+    },
+    {
+      "id": "read",
+      "name": "Read Agent Answers",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3400,
+        80
+      ],
+      "parameters": {
+        "jsCode": "// Reads each agent answer and keeps recalls backed by an official page.\nconst s = $('Set Monitor Settings').first().json;\nconst official = s.officialDomains.split(',').map((d) => d.trim().toLowerCase()).filter(Boolean);\nconst asked = $('Found Possible Recalls?').all(0);\nconst host = (url) => ((/^https:\\/\\/([^/?#:]+)/i.exec(String(url || '')) || [])[1] || '').toLowerCase();\nconst isOfficial = (url) => official.some((d) => host(url) === d || host(url).endsWith('.' + d));\nconst parse = (text) => {\n  // Models sometimes wrap JSON in prose or code fences: take the last span from\n  // a \"[\" to the final \"]\" that parses as a JSON array.\n  const t = String(text || '');\n  const end = t.lastIndexOf(']');\n  for (let i = t.lastIndexOf('[', end); i >= 0; i = t.lastIndexOf('[', i - 1)) {\n    try { const v = JSON.parse(t.slice(i, end + 1)); if (Array.isArray(v)) return v; } catch (e) { /* keep looking */ }\n    if (i === 0) break;\n  }\n  return null;\n};\nreturn $input.all().map((item, idx) => {\n  const { product, candidates } = asked[idx].json;\n  const links = ' Candidate pages: ' + candidates.slice(0, 3).map((c) => (c.url.length > 120 ? c.url.slice(0, 117) + '...' : c.url)).join(' , ');\n  if (item.json.error) return { json: { product, recalls: [], problem: 'The agent call failed: ' + (item.json.error.message || item.json.error) + '.' + links } };\n  const list = parse(item.json.response);\n  if (!Array.isArray(list)) return { json: { product, recalls: [], problem: 'The agent could not read the candidate pages (for example a PDF).' + links } };\n  const recalls = list.filter((r) => r && isOfficial(r.url) && !isNaN(new Date(r.recallDate)) && r.title && r.hazard);\n  return { json: { product, recalls, problem: '' } };\n});"
+      }
+    },
+    {
+      "id": "merge",
+      "name": "Combine All Products",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        3620,
+        200
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "findnew",
+      "name": "Find New Recalls",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3840,
+        200
+      ],
+      "parameters": {
+        "jsCode": "// Compares confirmed recalls with alerts already sent and builds one alert.\nconst s = $('Set Monitor Settings').first().json;\nconst sent = new Set($('Load Alerts Already Sent').all().map((i) => i.json.recallUrl).filter(Boolean));\nconst seenThisRun = new Set();\nconst newRecalls = [];\nconst problems = [];\nlet checked = 0;\nfor (const { json } of $input.all()) {\n  checked++;\n  if (json.problem) problems.push({ product: json.product, problem: json.problem });\n  for (const r of json.recalls || []) {\n    if (sent.has(r.url) || seenThisRun.has(r.url)) continue;\n    seenThisRun.add(r.url);\n    newRecalls.push({ ...r, product: json.product });\n  }\n}\nconst esc = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\nconst html = (newRecalls.length ? '<h2>New US safety recalls for your products</h2>' + newRecalls.map((r) =>\n  `<p><b>${esc(r.product)}</b>: ${esc(r.title)}<br>${esc(r.recallDate)} (${esc(r.agency)})<br>Hazard: ${esc(r.hazard)}<br>Remedy: ${esc(r.remedy)}<br>Source: <a href=\"${esc(r.url)}\">${esc(r.url)}</a></p>`).join('') : '') +\n  (problems.length ? '<h3>Check these products manually</h3>' + problems.map((p) => `<p><b>${esc(p.product)}</b>: ${esc(p.problem)}</p>`).join('') : '') +\n  `<p style=\"font-size:12px\">${checked} product(s) checked against official agency sites with Amazon Bedrock AgentCore Web Search. Each recall was confirmed on its official notice page.</p>`;\nconst subject = newRecalls.length\n  ? `${newRecalls.length} new US safety recall(s) for your products`\n  : `Recall monitor: ${problems.length} product(s) could not be checked`;\n// Plain-text version for Slack or other chat tools.\nconst text = [subject, ...newRecalls.map((r) => `- ${r.product}: ${r.title} (${r.recallDate}, ${r.agency}). Hazard: ${r.hazard} Remedy: ${r.remedy} Source: ${r.url}`),\n  ...problems.map((p) => `- Check manually: ${p.product}: ${p.problem}`)].join('\\n');\nreturn [{ json: { shouldAlert: newRecalls.length + problems.length > 0, subject, html, text, newRecalls, problems, checked, alertEmail: s.alertEmail } }];"
+      }
+    },
+    {
+      "id": "ifreport",
+      "name": "Anything To Report?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        4060,
+        200
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "ifreport-c",
+              "leftValue": "={{ $json.shouldAlert }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "email",
+      "name": "Email Recall Alert",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.2,
+      "position": [
+        4300,
+        80
+      ],
+      "webhookId": "9c1f3a52-4d7e-4b8a-a6f0-2e5d8b7c3a11",
+      "parameters": {
+        "sendTo": "={{ $json.alertEmail }}",
+        "subject": "={{ $json.subject }}",
+        "emailType": "html",
+        "message": "={{ $json.html }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "REPLACE_WITH_YOUR_GMAIL_CREDENTIAL_ID",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "id": "listnew",
+      "name": "List New Recalls",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4520,
+        80
+      ],
+      "parameters": {
+        "jsCode": "// One row per new recall, so each is alerted only once.\nreturn $('Find New Recalls').first().json.newRecalls.map((r) => ({\n  json: { recallUrl: r.url, product: r.product, recallDate: r.recallDate, title: r.title, agency: r.agency },\n}));"
+      }
+    },
+    {
+      "id": "remember",
+      "name": "Remember Sent Alerts",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        4740,
+        80
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "insert",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Recall monitor alerts sent"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [],
+          "schema": []
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "sticky-s1",
+      "name": "Sticky Note1",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        660,
+        0
+      ],
+      "parameters": {
+        "color": 7,
+        "width": 1320,
+        "height": 356,
+        "content": "## Prepare settings and tables\n\nRuns weekly, creates the two data tables on the first run, and loads your products and the recalls already reported."
+      }
+    },
+    {
+      "id": "sticky-s2",
+      "name": "Sticky Note2",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1980,
+        0
+      ],
+      "parameters": {
+        "color": 7,
+        "width": 900,
+        "height": 616,
+        "content": "## Search official agency sites\n\nAgentCore Web Search looks for each product on cpsc.gov, fda.gov, nhtsa.gov and fsis.usda.gov only. A missing email or empty product list stops the run with the reason."
+      }
+    },
+    {
+      "id": "sticky-s3",
+      "name": "Sticky Note3",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        2880,
+        -120
+      ],
+      "parameters": {
+        "color": 7,
+        "width": 900,
+        "height": 476,
+        "content": "## Confirm in a real browser\n\nOnly products with candidate notices reach the agent, which opens each notice in AgentCore Browser and confirms the brand and model."
+      }
+    },
+    {
+      "id": "sticky-s4",
+      "name": "Sticky Note4",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        3780,
+        -120
+      ],
+      "parameters": {
+        "color": 7,
+        "width": 1120,
+        "height": 476,
+        "content": "## Alert on new recalls only\n\nRecalls already reported are skipped. New ones, and products that could not be checked, go out in one email and are recorded."
+      }
+    }
+  ],
+  "connections": {
+    "Every Monday Morning": {
+      "main": [
+        [
+          {
+            "node": "Set Monitor Settings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Set Monitor Settings": {
+      "main": [
+        [
+          {
+            "node": "Create Products Table If Missing",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create Products Table If Missing": {
+      "main": [
+        [
+          {
+            "node": "Create Alerts Table If Missing",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create Alerts Table If Missing": {
+      "main": [
+        [
+          {
+            "node": "Load Products To Monitor",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load Products To Monitor": {
+      "main": [
+        [
+          {
+            "node": "Load Alerts Already Sent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Load Alerts Already Sent": {
+      "main": [
+        [
+          {
+            "node": "Build Search Requests",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Search Requests": {
+      "main": [
+        [
+          {
+            "node": "Is Setup Valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Setup Valid?": {
+      "main": [
+        [
+          {
+            "node": "Search Official Recall Sites",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Stop With Setup Problem",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Search Official Recall Sites": {
+      "main": [
+        [
+          {
+            "node": "Pick Candidate Notices",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pick Candidate Notices": {
+      "main": [
+        [
+          {
+            "node": "Found Possible Recalls?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Found Possible Recalls?": {
+      "main": [
+        [
+          {
+            "node": "Confirm Recalls In Browser",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Combine All Products",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Confirm Recalls In Browser": {
+      "main": [
+        [
+          {
+            "node": "Read Agent Answers",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Agent Answers": {
+      "main": [
+        [
+          {
+            "node": "Combine All Products",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Combine All Products": {
+      "main": [
+        [
+          {
+            "node": "Find New Recalls",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find New Recalls": {
+      "main": [
+        [
+          {
+            "node": "Anything To Report?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Anything To Report?": {
+      "main": [
+        [
+          {
+            "node": "Email Recall Alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Email Recall Alert": {
+      "main": [
+        [
+          {
+            "node": "List New Recalls",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "List New Recalls": {
+      "main": [
+        [
+          {
+            "node": "Remember Sent Alerts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "meta": {
+    "instanceId": "0000000000000000000000000000000000000000000000000000000000000000",
+    "templateCredsSetupCompleted": false
+  },
+  "tags": []
+}

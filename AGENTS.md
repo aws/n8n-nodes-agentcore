@@ -68,12 +68,12 @@ authoritative for the conventions below.
 │       ├── add-long-term-memory-to-an-n8n-ai-agent.json
 │       ├── build-a-multi-agent-support-team-with-shared-customer-memory.json
 │       ├── build-a-tested-code-node-from-plain-english.json   # Coder + tester agents in Code Interpreter, one fix round (needs 0.5.1)
-│       ├── check-your-products-for-safety-recalls.json         # AgentCore web search + browser, official-source filter (needs 0.5.1)
-│       └── agentcore-web-search-gateway.yaml                  # CloudFormation: gateway + web-search connector target for the recall template
+│       ├── monitor-your-product-catalog-for-new-us-safety-recalls.json  # Weekly: Web Search API (HTTP Request + AWS credential) + browser confirmation, Data Table dedupe, Gmail alert (needs 0.5.1)
+│       └── agentcore-web-search-gateway.yaml                  # CloudFormation: gateway + web-search connector target, for agents that call web search themselves
 ├── scripts/
 │   ├── check-template-export.mjs     # Pre-submission scan for a workflow exported from the n8n editor (credential IDs, instance fingerprint, pinned run data, secrets)
 │   ├── check-template-guidelines.mjs # Checks stickies and layout against n8n's approved-template pattern (overview, section titles, clipping, overlaps)
-│   └── templates/                    # Generators for the two 0.5.1 templates; edit these, not the JSON, then re-run them
+│   └── templates/                    # Generators for the 0.5.1 templates; edit these, not the JSON, then re-run them
 ├── package.json
 └── tsconfig.json
 ```
