@@ -77,6 +77,8 @@ READ_AGENT_JS = r"""// Reads each agent answer and keeps recalls backed by an of
 const s = $('Set Monitor Settings').first().json;
 const official = s.officialDomains.split(',').map((d) => d.trim().toLowerCase()).filter(Boolean);
 const asked = $('Found Possible Recalls?').all(0);
+const cutoff = new Date();
+cutoff.setMonth(cutoff.getMonth() - s.lookbackMonths);
 const host = (url) => ((/^https:\/\/([^/?#:]+)/i.exec(String(url || '')) || [])[1] || '').toLowerCase();
 const isOfficial = (url) => official.some((d) => host(url) === d || host(url).endsWith('.' + d));
 const parse = (text) => {
@@ -96,7 +98,9 @@ return $input.all().map((item, idx) => {
   if (item.json.error) return { json: { product, recalls: [], problem: 'The agent call failed: ' + (item.json.error.message || item.json.error) + '.' + links } };
   const list = parse(item.json.response);
   if (!Array.isArray(list)) return { json: { product, recalls: [], problem: 'The agent could not read the candidate pages (for example a PDF).' + links } };
-  const recalls = list.filter((r) => r && isOfficial(r.url) && !isNaN(new Date(r.recallDate)) && r.title && r.hazard);
+  // The search date filter checks when a page was published, so an old recall on a
+  // recently updated page can still come back: check the recall's own date too.
+  const recalls = list.filter((r) => r && isOfficial(r.url) && !isNaN(new Date(r.recallDate)) && new Date(r.recallDate) >= cutoff && r.title && r.hazard);
   return { json: { product, recalls, problem: '' } };
 });"""
 
@@ -240,8 +244,8 @@ Each product in a data table is searched with Amazon Bedrock AgentCore Web Searc
 
 ### Setup steps
 - Install the verified community node @aws/n8n-nodes-agentcore (0.5.1 or later) and create an Amazon Bedrock AgentCore API credential.
-- Create an AWS credential whose IAM user or role can call bedrock-agentcore:InvokeWebSearch, and select it on Search Official Recall Sites.
-- Connect Gmail on Email Recall Alert and set alertEmail in Set Monitor Settings.
+- Create an AWS credential whose IAM user or role can call bedrock-agentcore:InvokeWebSearch, and select it on Search Official Sites With AgentCore Web Search.
+- Connect Gmail on Send Recall Alert Email and set alertEmail in Set Monitoring Parameters.
 - Run the workflow once to create the data tables, add products to Recall monitor products (column product, for example DREO space heater DR-HSH015), then activate it.
 
 ### Customization
@@ -251,7 +255,7 @@ AgentCore Web Search includes free monthly queries; see AgentCore pricing. Teste
 
 POS = {n['id']: n['position'] for n in nodes}
 nodes.insert(0, {'id': 'sticky-overview', 'name': 'Sticky Note', 'type': 'n8n-nodes-base.stickyNote', 'typeVersion': 1,
-                 'position': [140, -360], 'parameters': {'width': 480, 'height': 1240, 'content': OVERVIEW}})
+                 'position': [140, -460], 'parameters': {'width': 480, 'height': 1240, 'content': OVERVIEW}})
 for k, (ids, text) in enumerate(SECTIONS, start=1):
     xs = [POS[i][0] for i in ids]; ys = [POS[i][1] for i in ids]
     top = min(ys) - 200
@@ -282,6 +286,60 @@ connections = {
     'Email Recall Alert': link('List New Recalls'),
     'List New Recalls': link('Remember Sent Alerts'),
 }
+
+# Names, positions and section notes from n8n's Creator hub suggestion (2026-12-18),
+# with "Post to Recall API" renamed to say what it calls.
+RENAME = {
+    'Every Monday Morning': 'Every Monday at 8am',
+    'Set Monitor Settings': 'Set Monitoring Parameters',
+    'Create Products Table If Missing': 'Initialize Products Table',
+    'Create Alerts Table If Missing': 'Initialize Alerts Table',
+    'Load Products To Monitor': 'Load Products Data',
+    'Load Alerts Already Sent': 'Load Sent Alerts',
+    'Build Search Requests': 'Prepare Search Requests',
+    'Is Setup Valid?': 'Verify Setup Validity',
+    'Stop With Setup Problem': 'Handle Setup Error',
+    'Search Official Recall Sites': 'Search Official Sites With AgentCore Web Search',
+    'Pick Candidate Notices': 'Select Potential Recalls',
+    'Found Possible Recalls?': 'Check for Possible Recalls',
+    'Confirm Recalls In Browser': 'Recalls Verification Agent',
+    'Read Agent Answers': 'Interpret Agent Responses',
+    'Combine All Products': 'Merge Product Lists',
+    'Find New Recalls': 'Detect New Recalls',
+    'Anything To Report?': 'Check for Alerts to Send',
+    'Email Recall Alert': 'Send Recall Alert Email',
+    'List New Recalls': 'Enumerate New Recalls',
+    'Remember Sent Alerts': 'Log Sent Alerts',
+}
+POSN = {'ifvalid': [2288, 208], 'stop': [2528, 464], 'search': [2752, 208], 'pick': [2976, 208], 'ifcand': [3200, 208],
+        'agent': [3460, -160], 'read': [3680, -160], 'merge': [3900, 200], 'findnew': [4120, 200], 'ifreport': [4340, 200],
+        'email': [4600, 80], 'listnew': [4820, 80], 'remember': [5040, 80]}
+SECTIONS2 = [
+    (['trigger', 'settings', 'mkproducts', 'mkalerts'], "## Schedule and initialize tables\n\nStarts the weekly run, sets monitoring configuration, and ensures the product and alert tracking tables exist before processing begins."),
+    (['loadproducts', 'loadsent', 'build'], "## Load and build requests\n\nLoads products and previously sent alerts, then creates one search request per monitored product using the configured settings."),
+    (['ifvalid', 'stop'], "## Validate setup inputs\n\nChecks whether the configuration and generated search requests are valid, stopping the workflow with an explicit setup error if required values are missing or invalid."),
+    (['search', 'pick', 'ifcand'], "## Search recall sources\n\nQueries official recall sites with AgentCore Web Search, filters the results down to likely recall notices, and decides whether browser-based confirmation is needed."),
+    (['agent', 'read'], "## Confirm candidate recalls\n\nUses Amazon Bedrock AgentCore to inspect candidate recall pages in a browser and parses the agent responses to keep only recalls backed by official pages."),
+    (['merge', 'findnew', 'ifreport'], "## Deduplicate reportable recalls\n\nCombines products with and without candidates, compares confirmed recalls against alerts already sent, and determines whether there is anything new to report."),
+    (['email', 'listnew', 'remember'], "## Email and record alerts\n\nSends an email alert for new recalls, expands the alert into one row per recall, and saves those rows so future runs do not resend them."),
+]
+blob = json.dumps(nodes)
+for a, b in RENAME.items():
+    blob = blob.replace('"name": "' + a + '"', '"name": "' + b + '"').replace("$('" + a + "')", "$('" + b + "')").replace(' in ' + a + ' ', ' in ' + b + ' ').replace(' in ' + a + '.', ' in ' + b + '.')
+nodes = json.loads(blob)
+nodes = [n for n in nodes if not (n['type'] == 'n8n-nodes-base.stickyNote' and n['id'] != 'sticky-overview')]
+for n in nodes:
+    if n['id'] in POSN: n['position'] = POSN[n['id']]
+POS = {n['id']: n['position'] for n in nodes}
+for k, (ids, text) in enumerate(SECTIONS2, start=1):
+    xs = [POS[i][0] for i in ids]; ys = [POS[i][1] for i in ids]
+    head = 240 if len(ids) <= 2 else 200
+    top = min(ys) - head
+    nodes.append({'id': f'sticky-s{k}', 'name': f'Sticky Note{k}', 'type': 'n8n-nodes-base.stickyNote', 'typeVersion': 1,
+                  'position': [min(xs) - 60, top],
+                  'parameters': {'color': 7, 'width': max(max(xs) - min(xs) + 220, 300), 'height': max(ys) + 96 + 60 - top, 'content': text}})
+connections = {RENAME.get(src, src): {'main': [[{**t, 'node': RENAME.get(t['node'], t['node'])} for t in out] for out in c['main']]}
+               for src, c in connections.items()}
 
 wf = {'name': NAME, 'nodes': nodes, 'connections': connections, 'pinData': {}, 'settings': {'executionOrder': 'v1'},
       'meta': {'instanceId': '0' * 64, 'templateCredsSetupCompleted': False}, 'tags': []}
