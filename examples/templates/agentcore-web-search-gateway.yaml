@@ -1,0 +1,120 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >-
+  AgentCore Gateway with the managed Web Search Tool connector, for the n8n
+  research template. Creates the gateway (MCP, AWS_IAM inbound auth), a
+  web-search target that authenticates with the gateway service role, and a
+  managed policy that lets your existing harness execution role invoke this
+  gateway. Deleting the stack removes all of it.
+
+Metadata:
+  AWSToolsMetrics:
+    AWSAgentToolkit: aws-cloudformation@2
+  com.aws.cloudformation.Context:
+    why: >-
+      The n8n Amazon Bedrock AgentCore node attaches a gateway as an AgentCore
+      Gateway tool with AWS IAM outbound auth. Web Search is only reachable
+      through a gateway target with connectorId web-search.
+    must:
+      - Deploy in a Region where the Web Search Tool connector is available (for example us-east-1, us-east-2, us-west-2, eu-west-1, ap-southeast-2, ap-northeast-1).
+      - Results must be shown to end users with their source citations and links (Web Search acceptable use).
+
+Parameters:
+  HarnessExecutionRoleName:
+    Type: String
+    Description: >-
+      Name (not ARN) of the IAM role set as Execution Role ARN on your Amazon
+      Bedrock AgentCore n8n credential. The stack attaches one managed policy to it.
+    AllowedPattern: '^[\w+=,.@-]{1,64}$'
+
+Resources:
+  GatewayServiceRole:
+    Type: AWS::IAM::Role
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: The gateway authenticates to the AWS-owned web search tool with this role (GATEWAY_IAM_ROLE).
+        must:
+          - Trust only bedrock-agentcore.amazonaws.com from this account.
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: bedrock-agentcore.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+              ArnLike:
+                aws:SourceArn: !Sub 'arn:${AWS::Partition}:bedrock-agentcore:${AWS::Region}:${AWS::AccountId}:*'
+
+  GatewayServicePolicy:
+    Type: AWS::IAM::ManagedPolicy
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Lets the gateway call the AWS-owned web search tool.
+    Properties:
+      Description: Gateway service role access to AgentCore Web Search
+      Roles:
+        - !Ref GatewayServiceRole
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: InvokeGateway
+            Effect: Allow
+            Action: bedrock-agentcore:InvokeGateway
+            Resource: !Sub 'arn:${AWS::Partition}:bedrock-agentcore:${AWS::Region}:${AWS::AccountId}:gateway/*'
+          - Sid: InvokeWebSearch
+            Effect: Allow
+            Action: bedrock-agentcore:InvokeWebSearch
+            Resource: !Sub 'arn:${AWS::Partition}:bedrock-agentcore:${AWS::Region}:aws:tool/web-search.v1'
+
+  WebSearchGateway:
+    Type: AWS::BedrockAgentCore::Gateway
+    Properties:
+      Name: !Sub '${AWS::StackName}-gw'
+      Description: Web search for n8n AgentCore research agents
+      ProtocolType: MCP
+      AuthorizerType: AWS_IAM
+      RoleArn: !GetAtt GatewayServiceRole.Arn
+
+  WebSearchTarget:
+    Type: AWS::BedrockAgentCore::GatewayTarget
+    Properties:
+      GatewayIdentifier: !GetAtt WebSearchGateway.GatewayIdentifier
+      Name: web-search
+      Description: AgentCore Web Search Tool connector
+      TargetConfiguration:
+        Mcp:
+          Connector:
+            Source:
+              ConnectorId: web-search
+            Configurations:
+              - Name: WebSearch
+                ParameterValues: {}
+      CredentialProviderConfigurations:
+        - CredentialProviderType: GATEWAY_IAM_ROLE
+
+  HarnessInvokeGatewayPolicy:
+    Type: AWS::IAM::ManagedPolicy
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: The harness execution role calls the gateway when the agent uses the web search tool.
+        must:
+          - Scope to this gateway only.
+    Properties:
+      Description: Lets an AgentCore harness execution role invoke the web search gateway
+      Roles:
+        - !Ref HarnessExecutionRoleName
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: InvokeWebSearchGateway
+            Effect: Allow
+            Action: bedrock-agentcore:InvokeGateway
+            Resource: !GetAtt WebSearchGateway.GatewayArn
+
+Outputs:
+  GatewayArn:
+    Description: Paste this into the n8n template's Gateway ARN field.
+    Value: !GetAtt WebSearchGateway.GatewayArn
