@@ -195,7 +195,7 @@ nodes = [
      'credentials': AWS_CRED},
     code('pick', 'Pick Candidate Notices', [2720, Y], PICK_CANDIDATES_JS),
     if_true('ifcand', 'Found Possible Recalls?', [2940, Y], '={{ $json.candidates.length > 0 }}'),
-    {'id': 'agent', 'name': 'Confirm Recalls In Browser', 'type': '@aws/n8n-nodes-agentcore.agentCoreHarness', 'typeVersion': 3, 'position': [3180, Y - 120],
+    {'id': 'agent', 'name': 'Confirm Recalls In Browser', 'type': '@aws/n8n-nodes-agentcore.agentCoreHarness', 'typeVersion': 2, 'position': [3180, Y - 120],
      'onError': 'continueRegularOutput',
      'parameters': {
          'agentName': "={{ $('Set Monitor Settings').first().json.agentName }}",

@@ -366,7 +366,7 @@
       "id": "agent",
       "name": "Recalls Verification Agent",
       "type": "@aws/n8n-nodes-agentcore.agentCoreHarness",
-      "typeVersion": 3,
+      "typeVersion": 2,
       "position": [
         3460,
         -160
