@@ -65,9 +65,15 @@ authoritative for the conventions below.
 │   └── templates/                    # End-to-end workflows that pair the node with other n8n nodes; these are what get published to n8n's template library, so they follow n8n's sticky-note and naming guidelines
 │       ├── calculate-campaign-statistics-from-a-webhook.json
 │       ├── remember-each-customer-across-chat-sessions.json
-│       └── add-long-term-memory-to-an-n8n-ai-agent.json
+│       ├── add-long-term-memory-to-an-n8n-ai-agent.json
+│       ├── build-a-multi-agent-support-team-with-shared-customer-memory.json
+│       ├── build-a-tested-code-node-from-plain-english.json   # Coder + tester agents in Code Interpreter, one fix round (needs 0.5.1)
+│       ├── monitor-your-product-catalog-for-new-us-safety-recalls.json  # Weekly: Web Search API (HTTP Request + AWS credential) + browser confirmation, Data Table dedupe, Gmail alert (needs 0.5.1)
+│       └── agentcore-web-search-gateway.yaml                  # CloudFormation: gateway + web-search connector target, for agents that call web search themselves
 ├── scripts/
-│   └── check-template-export.mjs     # Pre-submission scan for a workflow exported from the n8n editor (credential IDs, instance fingerprint, pinned run data, secrets)
+│   ├── check-template-export.mjs     # Pre-submission scan for a workflow exported from the n8n editor (credential IDs, instance fingerprint, pinned run data, secrets)
+│   ├── check-template-guidelines.mjs # Checks stickies and layout against n8n's approved-template pattern (overview, section titles, clipping, overlaps)
+│   └── templates/                    # Generators for the 0.5.1 templates; edit these, not the JSON, then re-run them
 ├── package.json
 └── tsconfig.json
 ```
